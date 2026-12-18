@@ -72,6 +72,7 @@ void keyEvent(HWND hwnd,WPARAM k) {
     if (ui.phase==Review) {
         if(k==VK_LEFT) act(Hint);
         if(k==VK_RIGHT) act(Undo);
+        if(k=='U' && (GetKeyState(VK_SHIFT)&0x8000)) act(UndoAll);
         if(k==VK_ESCAPE || k=='R' || k==VK_RETURN) act(Replay);
         return;
     }
@@ -80,7 +81,8 @@ void keyEvent(HWND hwnd,WPARAM k) {
     case 'D':act(Cascade);break;
     case 'T':act(Cross);break;
     case 'H':act(Hint);break;
-    case 'U':act(Undo);break;
+    case 'U':if(GetKeyState(VK_SHIFT)&0x8000) act(UndoAll); else act(Undo); break;
+    case 'P':act(Arcade);break;
     case 'R':act(Replay);break;
     case VK_ESCAPE: ui.selected={};ui.hint={};ui.keyboard=false;ui.tell(L"已取消选择");break;
     case VK_SPACE:case VK_RETURN: ui.keyboard=true;ui.select(ui.cursor);begin(hwnd);break;
@@ -184,6 +186,10 @@ bool smoke(HWND win) {
         key('R');key(VK_RIGHT);
         if(ui.phase!=Review || ui.round!=1) return false;
         key(VK_LEFT);if(ui.round!=0) return false;
+        // 回放中撤销全部：先退出回放，再真正撤销本局交换
+        if(game_undo_count(ui.game)<1) return false;
+        ui.action(UndoAll,0);
+        if(ui.phase!=Idle || game_undo_count(ui.game)!=0 || ui.state().score!=0) return false;
         key(VK_ESCAPE);click(900,515);
         if(ui.state().score!=0 || ui.state().left!=20) return false;
         click(1000,165);drag(365,273,365,363);
@@ -193,6 +199,15 @@ bool smoke(HWND win) {
         finish();key('U');drag(185,183,275,183);
         if(ui.phase!=Bounce || ui.state().left!=20) return false;
         finish();key('N');key('H');if(!ui.hint || ui.mode!=Classic) return false;
+        key('P');if(ui.mode!=Arcade) return false;
+        int scoreBefore=ui.state().score;
+        for(int i=0;i<3;++i) {
+            Move m=ui.suggested();
+            if(!m || game_play(ui.game,m.a,m.b)!=GEM_PLAYED) return false;
+        }
+        if(game_undo_count(ui.game)!=3) return false;
+        ui.action(UndoAll,0);
+        if(game_undo_count(ui.game)!=0 || ui.state().score!=scoreBefore) return false;
     }
     return true;
 }

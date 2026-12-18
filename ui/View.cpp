@@ -74,6 +74,19 @@ struct View : Painter {
                 k=(1+.12f*std::sin(Pi*clamp(t/.38f)))*(1-ease((t-.32f)/.19f));
             } else if (ui.phase==Idle && (ui.selected==p || ui.down==p)) {k=1.12f;cy-=3;}
             jewel(cx,cy,grid.cell[r][c],k);
+            // 圆环必须跟随当前绘制的那份棋盘：交换动画用 origin 快照，
+            // 消除/回放用帧内快照，静止时才读结算后的棋局，避免提前出现或中途消失。
+            int pw=0;
+            if (swap) pw=ui.originPower[r][c];
+            else if (f) pw=(t<.52f?f->powerBefore[r][c]:f->powerAfter[r][c]);
+            else pw=game_power(ui.game,p);
+            if(pw==GEM_BOMB) {
+                Pen ring(0xffffd166,3.2f);g.DrawEllipse(&ring,cx-31.f,cy-31.f,62.f,62.f);
+                star(cx,cy,9,0xffff9b3d);
+            } else if(pw==GEM_RAINBOW) {
+                Pen ring(0xff9df7ff,3.2f);g.DrawEllipse(&ring,cx-32.f,cy-32.f,64.f,64.f);
+                for(int z=0;z<5;++z) star(cx-18+z*9,cy-15,6,Gold);
+            }
         }
         if (resolving) for (int r=0;r<N;++r) for (int c=0;c<N;++c)
             if (f->marked.cell[r][c]) particles(X+45.f+c*S,Y+45.f+r*S,(t-.35f)/.46f);
@@ -143,7 +156,7 @@ struct View : Painter {
         box(753,600,302,66,19,enabled?(ui.hot==Reset?0xffd2fffa:0xff98f8ea):0xff7995a9,
             enabled?0xff40d9cf:0xff678ba0,enabled?0xffbdfff7:0xff88a5ba,1.5f);
         icon(Reset,847,633,0xff09374c);
-        label(ui.mode==Classic?L"新开一局":L"重置演示",867,601,120,63,22,0xff0a324b,true,1);
+        label(ui.mode==Classic?L"新开一局":ui.mode==Arcade?L"重置扩展":L"重置演示",867,601,120,63,22,0xff0a324b,true,1);
     }
     void status() {
         wchar_t msg[140];
@@ -161,6 +174,7 @@ struct View : Painter {
         else if(ui.phase==Idle && ui.hot==Replay) str=game_frame_count(ui.game)?L"按 R 逐轮查看上一步的匹配与得分":L"完成一次有效交换后，可回放这一步";
         else if(ui.phase==Idle && ui.hot==Undo) str=game_can_undo(ui.game)?L"撤销上一步    U":L"当前还没有可以撤销的操作";
         else if(ui.phase==Idle && ui.hot==Hint) str=L"显示一组可行交换，不消耗步数    H";
+        else if(ui.phase==Idle && ui.mode==Arcade) str=L"扩展模式：四连或 L/T 出炸弹，五连出彩虹；Shift+U 撤销全部";
         box(296,721,608,49,24,0xe4081533,0,0x9095c8ee);
         star(324,746,7,Aqua);star(876,746,7,Aqua);
         label(str,335,722,530,47,17,color,true,1);
@@ -175,9 +189,10 @@ struct View : Painter {
             label(L"拖动或依次点击相邻宝石，横竖连成三颗或更多即可消除。",319,258,580,36,18,White);
             label(L"交叉处只算一次。每轮得分为消除颗数 × 10 × 轮次。",319,296,580,36,18,White);
             label(L"无效交换自动还原。切换模式或重开会清空本局。",319,334,580,36,18,White);
+            label(L"扩展模式：四连或 L/T 形生成炸弹，五连生成彩虹。",319,362,580,30,17,Aqua);
             line(319,393,876,393,0x707bb7d8);
-            const wchar_t* keys[]={L"方向键 / 空格",L"H / U / R",L"N / D / T",L"M / F1 / Esc"};
-            const wchar_t* actions[]={L"移动光标、选中或交换。回放时用左右键翻轮。",L"提示、撤销、回放最近一次有效交换",L"新挑战、连消演示、交叉演示",L"开关音效、查看玩法、取消或退出回放"};
+            const wchar_t* keys[]={L"方向键 / 空格",L"H / U / R",L"N / D / T / P",L"M / F1 / Esc"};
+            const wchar_t* actions[]={L"移动光标、选中或交换。回放时用左右键翻轮。",L"提示、撤销（Shift+U 撤销全部）、回放",L"新挑战、连消演示、交叉演示；P 扩展模式",L"开关音效、查看玩法、取消或退出回放"};
             for(int i=0;i<4;++i) {
                 label(keys[i],320,407.f+45*i,145,40,17,Aqua,true);
                 label(actions[i],466,407.f+45*i,432,40,17,White);

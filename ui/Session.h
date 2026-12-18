@@ -19,7 +19,8 @@ struct Move {
 
 // UI 坐标采用 1200×800 逻辑画布，鼠标命中和绘制共用同一套尺寸。
 constexpr int W=1200, H=800, X=140, Y=138, S=90;
-enum Action { Classic, Cascade, Cross, Hint, Undo, Replay, Reset, Sound, Help, None };
+// 第二版新增 Arcade（扩展模式）与 UndoAll（撤销全部），追加在末尾以免打乱旧编号。
+enum Action { Classic, Cascade, Cross, Hint, Undo, Replay, Reset, Sound, Help, Arcade, UndoAll, None };
 struct Button {
     int x,y,w,h;
     const wchar_t* text;
@@ -28,7 +29,8 @@ struct Button {
 inline constexpr Button buttons[None]={
     {748,140,100,45,L"经典挑战"},{851,140,103,45,L"连消演示"},{957,140,102,45,L"交叉演示"},
     {753,489,94,85,L"提示"},{857,489,94,85,L"撤销"},{961,489,94,85,L"回放"},
-    {753,600,302,67,L"新开一局"},{972,37,48,48,L"声音"},{1031,37,48,48,L"玩法"}
+    {753,600,302,67,L"新开一局"},{972,37,48,48,L"声音"},{1031,37,48,48,L"玩法"},
+    {-300,-300,1,1,L""},{-300,-300,1,1,L""}
 };
 inline Pos hitCell(int x,int y) {
     if (x<X || y<Y || x>=X+S*N || y>=Y+S*N) return {};
@@ -62,6 +64,7 @@ struct Session {
     Pos selected, hover, cursor{2,2}, down;
     Move hint, moving;
     Grid origin{};
+    unsigned char originPower[N][N]{};   // 交换动画画的是 origin，圆环也要用同一时刻的快照
     int round=0, ms=0, announced=-1;
     wchar_t message[128]{};
 
@@ -74,7 +77,10 @@ struct Session {
         if (a==Sound || a==Help) return true;
         if (locked()) return false;
         if (phase==Review) return a==Replay || (a==Hint && round>0) ||
-                                   (a==Undo && round+1<game_frame_count(game));
+                                   (a==Undo && round+1<game_frame_count(game)) ||
+                                   (a==UndoAll && game_undo_count(game)>0);
+        if (a==UndoAll) return game_undo_count(game)>0;
+        if (a==Arcade) return true;
         if (a==Undo) return game_can_undo(game);
         if (a==Replay) return game_frame_count(game)>0;
         if (a==Hint) return !over();
@@ -82,7 +88,7 @@ struct Session {
     }
     void reset(Action m,uint32_t seed) {
         mode=m;
-        game_start(game, m==Cross?GEM_CROSS:m==Cascade?GEM_CASCADE:GEM_CLASSIC, seed);
+        game_start(game, m==Cross?GEM_CROSS:m==Cascade?GEM_CASCADE:m==Arcade?GEM_ARCADE:GEM_CLASSIC, seed);
         selected=down=hover={}; cursor={2,2}; hint={};keyboard=false;
         phase=Idle;round=ms=0;
         if (m==Cascade) {
@@ -91,6 +97,9 @@ struct Session {
         } else if (m==Cross) {
             hint=suggested();
             tell(L"将紫宝石向下移动一格，看看交点会计几次分");
+        } else if (m==Arcade) {
+            hint=suggested();
+            tell(L"扩展模式：四连或 L/T 形出炸弹，五连出彩虹；Shift+U 撤销全部");
         } else tell(L"拖动宝石或点选相邻两格，让三颗以上同色宝石连成一线");
     }
     void action(Action a,uint32_t seed) {
@@ -101,22 +110,34 @@ struct Session {
         if (phase==Review) {
             if (a==Hint) --round;
             if (a==Undo) ++round;
+            if (a==UndoAll) {
+                phase=Idle; round=ms=0;
+                int n=game_undo_many(game,game_undo_count(game));
+                tell(L"已退出回放并撤销 %d 步，分数、步数和随机序列一并恢复",n);
+            }
             if (a==Replay) {phase=Idle; tell(L"已返回当前棋盘，回放不消耗步数");}
         } else if(a==Replay) {
             phase=Review;round=0;
-        } else if (a==Hint) {
+        } else if(a==Hint) {
             hint=suggested();
             if (!hint) {tell(L"当前棋局没有可用提示");return;}
             tell(L"交换第 %d 行第 %d 列和第 %d 行第 %d 列的宝石",hint.a.r+1,hint.a.c+1,hint.b.r+1,hint.b.c+1);
         } else if(a==Undo) {
             game_undo(game);
             tell(L"已撤销一步，分数、步数和随机序列都已恢复");
+        } else if(a==UndoAll) {
+            int n=game_undo_many(game,game_undo_count(game));
+            tell(L"已撤销 %d 步，分数、步数和随机序列一并恢复",n);
+        } else if(a==Arcade) {
+            reset(Arcade,seed);
         } else reset(a==Reset?mode:a,seed);
     }
     void play(Pos a,Pos b) {
         if (phase!=Idle || help || over() || !a.valid() || !b.valid()) return;
         if (!gem_adjacent(a,b)) return;
         origin=state().board.cells;
+        for(int r=0;r<N;++r) for(int c=0;c<N;++c)
+            originPower[r][c]=(unsigned char)game_power(game,{r,c});
         moving={a,b};selected={};hint={};down={};
         ms=round=0;announced=-1;
         PlayResult result=game_play(game,a,b);
