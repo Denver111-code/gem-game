@@ -1,4 +1,5 @@
-#include "Art.h"
+#include "Buffer.h"
+#include <cstdio>
 #include <windowsx.h>
 #include <mmsystem.h>
 #include <cwchar>
@@ -9,8 +10,65 @@ extern "C" int runTests(void);
 namespace {
 Session ui;
 Art* art=nullptr;
-ULONGLONG since=0;
-int pausedAt=0;
+Renderer* renderer=nullptr;
+double since=0,pausedAt=0,nextFrame=0;
+double nowMs() {
+    static const double unit=[](){
+        LARGE_INTEGER freq;
+        QueryPerformanceFrequency(&freq);
+        return 1000.0/freq.QuadPart;
+    }();
+    LARGE_INTEGER counter;
+    QueryPerformanceCounter(&counter);
+    return counter.QuadPart*unit;
+}
+uint32_t today() {
+    SYSTEMTIME date{};
+    GetLocalTime(&date);
+    return date.wYear*10000u+date.wMonth*100u+date.wDay;
+}
+uint32_t newSeed() {
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    return uint32_t(q.QuadPart)^GetTickCount();
+}
+// 仅记住分数、关卡星级和偏好。用户目录不可写时仍可在内存中游玩。
+struct Profile {
+    wchar_t filename[MAX_PATH]{};
+    const wchar_t* keys[5]={L"Classic",L"Stars",L"Frost",L"Summit",L"Daily"};
+    const wchar_t* medals[3]={L"StarsRating",L"FrostRating",L"SummitRating"};
+    int read(const wchar_t* key,int limit) const {
+        UINT value=GetPrivateProfileIntW(L"Game",key,0,filename);
+        return value<=UINT(limit)?int(value):0;
+    }
+    void load() {
+        wchar_t dir[MAX_PATH]{};
+        DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",dir,MAX_PATH);
+        if(!n || n>MAX_PATH-32) return;
+        wcscat_s(dir,L"\\GemLab");
+        if(!CreateDirectoryW(dir,nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return;
+        swprintf_s(filename,L"%s\\settings.ini",dir);
+        ui.day=today();
+        ui.speed=read(L"Speed",2);ui.sound=read(L"Sound",1)!=0;
+        for(int i=0;i<5;++i) ui.best[i]=read(keys[i],99999999);
+        for(int i=0;i<3;++i) ui.stars[i]=read(medals[i],3);
+        if(uint32_t(read(L"Day",99999999))!=ui.day) ui.best[4]=0;
+    }
+    void save() {
+        if(!ui.recordDirty || !filename[0]) return;
+        // 把整组设置合并为一次写入，避免每次刷新纪录连续访问磁盘。
+        wchar_t section[512]{};
+        int offset=0;
+        auto add=[&](const wchar_t* key,int value) {
+            offset+=swprintf_s(section+offset,512-offset,L"%s=%d",key,value)+1;
+        };
+        add(L"Speed",ui.speed);add(L"Sound",ui.sound);
+        add(L"Day",int(ui.day));
+        for(int i=0;i<5;++i) add(keys[i],ui.best[i]);
+        for(int i=0;i<3;++i) add(medals[i],ui.stars[i]);
+        if(WritePrivateProfileSectionW(L"Game",section,filename)) ui.recordDirty=false;
+    }
+} profile;
 float scale=1, ox=0, oy=0;
 
 // 用内存中的短 PCM 波形生成提示音，不调系统音量，不需要音频文件。
@@ -50,42 +108,53 @@ void fit(int w,int h) {
 void act(Action a) {
     bool wasHelp=ui.help;
     bool ok=ui.enabled(a);
-    ui.action(a,static_cast<uint32_t>(GetTickCount64()));
+    ui.action(a,(a==Daily || (a==Reset && ui.mode==Daily))?today():newSeed());
     if (wasHelp!=ui.help && ui.locked()) {
-        if(ui.help) pausedAt=int(GetTickCount64()-since);
-        else since=GetTickCount64()-pausedAt;
+        if(ui.help) pausedAt=nowMs()-since;
+        else {nextFrame=nowMs();since=nextFrame-pausedAt;}
     }
     if (ok && a!=Help) chime(2);
     if (a==Sound && !ui.sound) PlaySound(nullptr,nullptr,0);
 }
-void begin(HWND hwnd) {
+void begin() {
     if(!ui.locked()) return;
-    since=GetTickCount64();SetTimer(hwnd,1,16,nullptr);
+    since=nowMs();nextFrame=since+1000.0/60;ui.hot=None;
     chime(ui.phase==Bounce?0:3);
 }
-void keyEvent(HWND hwnd,WPARAM k) {
+void keyEvent(WPARAM k) {
+    if(ui.menu!=NoMenu) {
+        if(k==VK_ESCAPE) ui.chooseMenu(-1,0);
+        else if(k>='1' && k<='3') ui.chooseMenu(int(k-'1'),newSeed());
+        else if(k==VK_DOWN || k==VK_UP)
+            ui.option=ui.option<0?0:(ui.option+(k==VK_DOWN?1:2))%3;
+        else if(k==VK_RETURN && ui.option>=0) ui.chooseMenu(ui.option,newSeed());
+        return;
+    }
     if (ui.help) {if(k==VK_ESCAPE || k==VK_F1 || k==VK_RETURN) act(Help);return;}
     if(k==VK_F1) {act(Help);return;}
     if(k=='M') {act(Sound);return;}
-    if(ui.locked()) return;
+    if(ui.locked()) {if(k==VK_SPACE || k==VK_RETURN) ui.skip();return;}
     ui.hot=None;ui.down={};
     if (ui.phase==Review) {
         if(k==VK_LEFT) act(Hint);
         if(k==VK_RIGHT) act(Undo);
-        if(k=='U' && (GetKeyState(VK_SHIFT)&0x8000)) act(UndoAll);
         if(k==VK_ESCAPE || k=='R' || k==VK_RETURN) act(Replay);
         return;
     }
     switch(k) {
+    case 'F':act(Speed);break;
+    case 'A':act(Journey);break;
+    case 'Y':act(Daily);break;
+    case 'B':act(Burst);break;
     case 'N':act(Classic);break;
     case 'D':act(Cascade);break;
     case 'T':act(Cross);break;
+    case 'C':act(Lab);break;
     case 'H':act(Hint);break;
-    case 'U':if(GetKeyState(VK_SHIFT)&0x8000) act(UndoAll); else act(Undo); break;
-    case 'P':act(Arcade);break;
+    case 'U':act(Undo);break;
     case 'R':act(Replay);break;
-    case VK_ESCAPE: ui.selected={};ui.hint={};ui.keyboard=false;ui.tell(L"已取消选择");break;
-    case VK_SPACE:case VK_RETURN: ui.keyboard=true;ui.select(ui.cursor);begin(hwnd);break;
+    case VK_ESCAPE: ui.aiming=false;ui.selected={};ui.hint={};ui.keyboard=false;ui.tell(L"已取消选择");break;
+    case VK_SPACE:case VK_RETURN: ui.keyboard=true;ui.select(ui.cursor);begin();break;
     case VK_LEFT:case VK_RIGHT:case VK_UP:case VK_DOWN: {
         ui.keyboard=true;
         Pos p=ui.cursor;
@@ -109,58 +178,80 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
         PAINTSTRUCT ps;
         HDC dc=BeginPaint(hwnd,&ps);
         RECT rc;GetClientRect(hwnd,&rc);
-        if(rc.right>0 && rc.bottom>0) {
-            Bitmap back(rc.right,rc.bottom,PixelFormat32bppPARGB);
-            {
-                Graphics g(&back);g.Clear(0xff070e23);
-                g.TranslateTransform(ox,oy);g.ScaleTransform(scale,scale);
-                render(g,ui,*art);
-            }
-            Graphics front(dc);front.DrawImage(&back,0,0,rc.right,rc.bottom);
-        }
+        renderer->paint(dc,rc.right,rc.bottom,ui,*art,true);
         EndPaint(hwnd,&ps);return 0;
     }
     case WM_MOUSEMOVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP: {
         int x=int((GET_X_LPARAM(param)-ox)/scale),y=int((GET_Y_LPARAM(param)-oy)/scale);
         Pos p=hitCell(x,y);Action a=hitButton(x,y);
-        bool hand=ui.help || (a!=None && ui.enabled(a)) ||
+        if(ui.menu!=NoMenu) {
+            int row=menuRow(x,y);
+            bool open=row>=0;
+            SetCursor(LoadCursor(nullptr,open?IDC_HAND:IDC_ARROW));
+            if(msg==WM_LBUTTONDOWN) {
+                if(open) {ui.chooseMenu(row,newSeed());chime(2);}
+                else if(x<299 || x>901 || y<140 || y>652 || (x>807 && y<228) || y>560)
+                    ui.chooseMenu(-1,0);
+            } else if(msg==WM_MOUSEMOVE && row!=ui.option) ui.option=row;
+            else return 0;
+            break;
+        }
+        if(a==Burst && !ui.power()) a=None;
+        bool hand=ui.help || (ui.locked() && p.valid()) || (a!=None && ui.enabled(a)) ||
                    (ui.phase==Idle && !ui.over() && p.valid());
         SetCursor(LoadCursor(nullptr,hand?IDC_HAND:IDC_ARROW));
         if (msg==WM_MOUSEMOVE) {
+            if(ui.help || ui.locked()) return 0;
             if(p==ui.hover && a==ui.hot && !ui.keyboard) return 0;
             TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);
+            bool tilesOnly=ui.hot==None && a==None && ui.phase==Idle && !ui.over();
+            int prior=ui.focusedCrystal();
             ui.hover=p;ui.hot=a;ui.keyboard=false;
+            if(prior!=ui.focusedCrystal()) tilesOnly=false;
+            RECT board{};
+            if(tilesOnly && renderer->hover(board)) {
+                InvalidateRect(hwnd,&board,FALSE);
+                return 0;
+            }
         } else if (msg==WM_LBUTTONDOWN) {
             ui.keyboard=false;
             if(ui.help) act(Help);
-            else if(a!=None) { if(a!=ui.mode) act(a); }
+            else if(ui.locked() && p.valid()) ui.skip();
+            else if(a!=None && ui.enabled(a)) {
+                if(a==Classic && ui.mode!=Classic) ui.reset(Classic,newSeed(),true);
+                else if(a!=Classic) act(a);
+            }
             else if(ui.phase==Idle && p.valid() && !ui.over()) {
                 ui.down=p;ui.cursor=p;ui.hover=p;SetCapture(hwnd);
             }
         } else if (ui.down.valid()) {
             ui.pointerUp(p);ReleaseCapture();
             if(p.valid())ui.cursor=p;
-            begin(hwnd);
-        }
+            begin();
+        } else {if(GetCapture()==hwnd) ReleaseCapture();return 0;}
         break;
     }
-    case WM_MOUSELEAVE:ui.hot=None;ui.hover={};break;
+    case WM_MOUSELEAVE:ui.hot=None;ui.hover={};ui.option=-1;if(ui.locked())return 0;break;
     case WM_CAPTURECHANGED:ui.down={};break;
     case WM_KEYDOWN:
+        if(ui.locked() && !ui.help && key!=VK_F1 && key!=VK_SPACE && key!=VK_RETURN && key!='M') return 0;
         if ((param&(1L<<30)) && (key<VK_LEFT || key>VK_DOWN)) return 0;
-        keyEvent(hwnd,key);break;
+        keyEvent(key);break;
     case WM_TIMER:
-        if (ui.help) return 0;
-        ui.tick(int(GetTickCount64()-since));
+        if (ui.help || !ui.locked()) return 0;
+        ui.tick(int((nowMs()-since)*(1.0+ui.speed*.5)));
         if (ui.phase==Resolve && ui.round!=ui.announced) {
             ui.announced=ui.round;chime(4+ui.round%5);
         }
-        if(!ui.locked()) KillTimer(hwnd,1);
+
         break;
-    case WM_DESTROY:KillTimer(hwnd,1);PostQuitMessage(0);return 0;
+    case WM_DESTROY:if(ui.locked()) ui.skip();profile.save();PostQuitMessage(0);return 0;
     default:return DefWindowProc(hwnd,msg,key,param);
     }
-    InvalidateRect(hwnd,nullptr,FALSE);
+    if(msg!=WM_TIMER) renderer->invalidate();
+    RECT dirty{};
+    if(msg==WM_TIMER && renderer->motionOnly(ui,dirty)) InvalidateRect(hwnd,&dirty,FALSE);
+    else InvalidateRect(hwnd,nullptr,FALSE);
     return 0;
 }
 
@@ -186,38 +277,76 @@ bool smoke(HWND win) {
         key('R');key(VK_RIGHT);
         if(ui.phase!=Review || ui.round!=1) return false;
         key(VK_LEFT);if(ui.round!=0) return false;
-        // 回放中撤销全部：先退出回放，再真正撤销本局交换
-        if(game_undo_count(ui.game)<1) return false;
-        ui.action(UndoAll,0);
-        if(ui.phase!=Idle || game_undo_count(ui.game)!=0 || ui.state().score!=0) return false;
         key(VK_ESCAPE);click(900,515);
         if(ui.state().score!=0 || ui.state().left!=20) return false;
-        click(1000,165);drag(365,273,365,363);
+        click(540,60);click(585,386);drag(365,273,365,363);
         if(ui.state().score!=50 || ui.mode!=Cross) return false;
         finish();key('D');key(VK_SPACE);key(VK_DOWN);key(VK_SPACE);
         if(ui.phase!=Exchange || ui.state().score!=90) return false;
         finish();key('U');drag(185,183,275,183);
         if(ui.phase!=Bounce || ui.state().left!=20) return false;
         finish();key('N');key('H');if(!ui.hint || ui.mode!=Classic) return false;
-        key('P');if(ui.mode!=Arcade) return false;
-        int scoreBefore=ui.state().score;
-        for(int i=0;i<3;++i) {
+        click(900,164);click(592,490);
+        if(ui.mode!=Journey || ui.stage!=2 || ui.state().goal!=1550) return false;
+        key('A');key('2');
+        if(ui.stage!=1 || ui.state().goal!=8) return false;
+        key('C');if(ui.mode!=Lab || ui.crystalAt({1,1})!=CR_ROW) return false;
+        if(!ui.hint) return false;
+        drag(185,453,275,453);
+        if(!ui.locked() || game_frame(ui.game,0)->born.cell[3][0]!=CR_PRISM) return false;
+        key(VK_SPACE);
+        if(ui.crystalAt({5,0})!=CR_PRISM) return false;
+        key('U');
+        drag(275,273,275,363);
+        if(!ui.locked() || !(game_frame(ui.game,0)->effects&POWER_LINE)) return false;
+        key(VK_SPACE);key('R');if(ui.phase!=Review) return false;
+        key(VK_ESCAPE);key('U');if(ui.crystalAt({1,1})!=CR_ROW) return false;
+        click(900,164);
+        if(ui.menu!=Stages) return false;
+        click(596,291);
+        if(ui.mode!=Journey || !ui.power() || ui.stage!=0) return false;
+        click(906,60); if(ui.speed!=(width==900?1:width==1200?2:0)) return false;
+        key('Y');
+        if(ui.mode!=Daily || ui.day!=today() || ui.state().left!=15) return false;
+        const Board opening=ui.state().board;
+        for(int j=0;j<3 && !game_can_burst(ui.game);++j) {
             Move m=ui.suggested();
-            if(!m || game_play(ui.game,m.a,m.b)!=GEM_PLAYED) return false;
+            if(!m) return false;
+            drag(X+m.a.c*S+45,Y+m.a.r*S+45,X+m.b.c*S+45,Y+m.b.r*S+45);
+            if(!ui.locked()) return false;
+            key(VK_SPACE);
         }
-        if(game_undo_count(ui.game)!=3) return false;
-        ui.action(UndoAll,0);
-        if(game_undo_count(ui.game)!=0 || ui.state().score!=scoreBefore) return false;
+        if(!game_can_burst(ui.game)) return false;
+        int left=ui.state().left;
+        click(910,446); if(!ui.aiming) return false;
+        key(VK_ESCAPE);if(ui.aiming) return false;
+        key('B');click(365,363);
+        if(ui.phase!=Resolve || ui.state().left!=left-1 || game_frame(ui.game,0)->count<11) return false;
+        key(VK_RETURN);key('U');
+        if(!game_can_burst(ui.game) || ui.state().left!=left) return false;
+        click(799,161); if(ui.mode!=Classic) return false;
+        click(1000,161);if(ui.state().left!=left) return false;
+        click(901,632);
+        if(ui.state().left!=15 || memcmp(&opening,&ui.state().board,sizeof opening)) return false;
     }
     return true;
 }
 bool capture() {
     CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
     auto save=[&](const wchar_t* name) {
-        Bitmap bmp(W,H,PixelFormat32bppPARGB);
-        { Graphics g(&bmp);render(g,ui,*art); }
-        return bmp.Save(name,&png,nullptr)==Ok;
+        renderer->invalidate();
+        renderer->paint(nullptr,W,H,ui,*art,true);
+        return renderer->save(name,png);
     };
+    ui.reset(Lab,17);
+    if(!save(L"lab.png")) return false;
+    ui.down={4,4};ui.hover={4,3};
+    if(!save(L"preview.png")) return false;
+    ui.pointerUp(ui.hover);ui.tick(SwapMs+125);
+    if(!save(L"prism.png")) return false;
+    ui.skip();ui.reset(Classic,17);
+    ui.play({3,0},{3,1});ui.skip();
+    if(!save(L"crafted.png")) return false;
     ui.reset(Classic,37);
     if(!save(L"classic.png")) return false;
     ui.reset(Cascade,10);
@@ -231,7 +360,7 @@ bool capture() {
     ui.select({2,2});ui.select({3,2});
     if(!ui.locked() || game_frame_count(ui.game)!=2) return false;
     ui.tick(SwapMs+140);if(!save(L"first.png") || !detail(L"blueBoard.png")) return false;
-    ui.tick(SwapMs+580);if(!save(L"fall.png")) return false;
+    ui.tick(SwapMs+355);if(!save(L"fall.png")) return false;
     ui.tick(SwapMs+RoundMs+140);if(!save(L"second.png") || !detail(L"redBoard.png")) return false;
     ui.tick(4000);if(!save(L"end.png")) return false;
     act(Replay);act(Undo);if(!save(L"review.png")) return false;
@@ -246,11 +375,135 @@ bool capture() {
         if(!m || game_play(ui.game,m.a,m.b)!=GEM_PLAYED)return false;
     }
     ui.tell(L"挑战结束");
-    return save(L"finish.png");
+    if(!save(L"finish.png")) return false;
+    ui.stage=0;ui.reset(Journey,16);
+    while(!ui.over()) {
+        if(game_can_burst(ui.game)) {
+            act(Burst);ui.burst({2,2});
+        } else {
+            Move m=ui.suggested();if(!m) return false;
+            ui.play(m.a,m.b);
+        }
+        ui.skip();
+    }
+    if(!ui.victory() || !ui.stars[0] || !save(L"passed.png")) return false;
+    act(Journey);
+    if(!save(L"map.png")) return false;
+    ui.chooseMenu(1,6);
+    if(!save(L"ice.png")) return false;
+    for(int i=0;i<4 && !game_can_burst(ui.game);++i) {
+        Move move=ui.suggested();ui.play(move.a,move.b);ui.skip();
+    }
+    if(!game_can_burst(ui.game)) return false;
+    act(Burst);ui.hover={3,3};
+    if(!save(L"aim.png")) return false;
+    ui.burst(ui.hover);ui.tick(201);
+    if(!save(L"burst.png")) return false;
+    ui.skip();ui.reset(Daily,today());
+    if(!save(L"daily.png")) return false;
+    ui.stage=0;ui.reset(Journey,42);
+    return save(L"journey.png");
 }
+// 按正常顺序逐帧合成，和每次清空缓存重新合成的画面逐字节核对。
+int verifyFrames() {
+    Renderer reference;
+    FILE* log=nullptr;
+    if(fopen_s(&log,"frames.txt","w") || !log) return 1;
+    int frames=0;
+    const int widths[]={900,1740,1920};
+    for(int w:widths) {
+        int h=w==900?800:w==1920?1080:1160;
+        auto check=[&]() {
+            renderer->paint(nullptr,w,h,ui,*art,false);
+            reference.invalidate();
+            reference.paint(nullptr,w,h,ui,*art,false);
+            ++frames;
+            if(renderer->sameImage(reference)) return true;
+            fprintf(log,"FAIL %d size=%dx%d phase=%d round=%d ms=%d\n",frames,w,h,ui.phase,ui.round,ui.ms);
+            fclose(log);
+            return false;
+        };
+        ui.reset(Cascade,10);renderer->invalidate();
+        if(!check()) return 2;
+        ui.play({2,2},{3,2});renderer->invalidate();
+        for(int t=0;t<=1240;t+=53) {ui.tick(t);if(!check()) return 2;}
+        ui.reset(Lab,17);renderer->invalidate();
+        if(!check()) return 2;
+        ui.play({1,1},{2,1});renderer->invalidate();
+        for(int t=0;t<=1250;t+=63) {ui.tick(t);if(!check()) return 2;if(!ui.locked()) break;}
+        ui.skip();ui.reset(Classic,17);renderer->invalidate();
+        ui.play({3,0},{3,1});
+        for(int t=0;t<=1100;t+=59) {ui.tick(t);if(!check()) return 2;if(!ui.locked()) break;}
+        ui.skip();ui.stage=1;ui.reset(Journey,6);renderer->invalidate();
+        if(!check()) return 2;
+        Move m=ui.suggested();ui.play(m.a,m.b);renderer->invalidate();
+        for(int t=0;t<=910;t+=71) {ui.tick(t);if(!check()) return 2;}
+        ui.skip();
+        if(!game_can_burst(ui.game)) {fclose(log);return 3;}
+        act(Burst);renderer->invalidate();
+        if(!check()) return 2;
+        for(int i=0;i<6;++i) {
+            RECT rc{};ui.hover={i,5-i};
+            if(!renderer->hover(rc)) {fclose(log);return 4;}
+            if(!check()) return 2;
+        }
+        ui.burst({3,3});renderer->invalidate();
+        for(int t=0;t<=2200;t+=80) {ui.tick(t);if(!check()) return 2;if(!ui.locked()) break;}
+    }
+    fprintf(log,"PASS %d frames\n",frames);fclose(log);return 0;
+}
+
+// 固定时间轴，包含交换、两轮消除、下落，渲染到离屏目标并等待 GDI 完成。
+// 不用真实显示器刷新率计时。结果表示 CPU 合成开销，不等于屏幕帧率。
+int benchmark(HINSTANCE inst) {
+    (void)inst;
+    FILE* out=nullptr;
+    if(fopen_s(&out,"bench.txt","w") || !out) return 1;
+    const int widths[]={1200,1740,2280};
+    for(int w:widths) {
+        int h=w*2/3;
+        fit(w,h);
+        HDC screen=GetDC(nullptr);
+        HDC dc=CreateCompatibleDC(screen);
+        HBITMAP image=CreateCompatibleBitmap(screen,w,h);
+        auto prev=SelectObject(dc,image);
+        ReleaseDC(nullptr,screen);
+        LARGE_INTEGER freq, start, finish;
+        QueryPerformanceFrequency(&freq);
+        const int samples=90;
+        double timings[samples],total=0;
+        for(int i=-5;i<samples;++i) {
+            if(i==-5 || i==0) {
+                ui.reset(Cascade,10);ui.play({2,2},{3,2});
+            }
+            ui.tick(i<0 ? i+5 : i*(SwapMs+RoundMs*2)/samples);
+            QueryPerformanceCounter(&start);
+            renderer->paint(dc,w,h,ui,*art,false);
+            GdiFlush();
+            QueryPerformanceCounter(&finish);
+            if (i<0) continue;
+            double elapsed=1000.*double(finish.QuadPart-start.QuadPart)/double(freq.QuadPart);
+            total+=elapsed;
+            int j=i;
+            while(j>0 && timings[j-1]>elapsed) {timings[j]=timings[j-1];--j;}
+            timings[j]=elapsed;
+        }
+        fprintf(out,"%dx%d samples=%d mean=%.3f ms median=%.3f ms p95=%.3f ms max=%.3f ms\n",
+            w,h,samples,total/samples,timings[samples/2],timings[85],timings[samples-1]);
+        fflush(out);
+        SelectObject(dc,prev);DeleteObject(image);DeleteDC(dc);
+    }
+    fclose(out);
+    return 0;
+}
+
+
 int run(HINSTANCE inst,PWSTR cmd,int show) {
     Art assets;art=&assets;
+    Renderer cache;renderer=&cache;
     if(!assets.scene || assets.scene->GetLastStatus()!=Ok) return 7;
+    if(!wcscmp(cmd,L"--verify")) return verifyFrames();
+    if(!wcscmp(cmd,L"--bench")) return benchmark(inst);
     if(!wcscmp(cmd,L"--capture")) return capture()?0:5;
     WNDCLASS wc{};
     wc.hInstance=inst;wc.lpfnWndProc=proc;wc.lpszClassName=L"GemLab";
@@ -264,6 +517,7 @@ int run(HINSTANCE inst,PWSTR cmd,int show) {
     RECT rc{0,0,LONG(W*k),LONG(H*k)};
     AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,FALSE);
     int bw=rc.right-rc.left,bh=rc.bottom-rc.top;
+    if(wcscmp(cmd,L"--smoke")) profile.load();
     act(Classic);
     HWND win=CreateWindow(wc.lpszClassName,L"宝石消消乐",WS_OVERLAPPEDWINDOW,area.left+(w-bw)/2,
         area.top+(h-bh)/2,bw,bh,nullptr,nullptr,inst,nullptr);
@@ -273,7 +527,35 @@ int run(HINSTANCE inst,PWSTR cmd,int show) {
     }
     ShowWindow(win,show);
     MSG msg{};
-    while (GetMessage(&msg,nullptr,0,0)>0) {TranslateMessage(&msg);DispatchMessage(&msg);}
+    // 空闲时阻塞等待输入。动画按高精度时钟推进，掉帧也不积压定时消息。
+    constexpr double step=1000.0/60;
+    HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    if(!timer) timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
+    for(;;) {
+        if(ui.locked() && !ui.help && !IsIconic(win)) {
+            double remaining=nextFrame-nowMs();
+            if(remaining<=0) {
+                SendMessage(win,WM_TIMER,1,0);
+                UpdateWindow(win);
+                nextFrame+=step;
+                if(nextFrame<nowMs()-step) nextFrame=nowMs();
+                if(!PeekMessage(&msg,nullptr,0,0,PM_REMOVE)) continue;
+            } else {
+                LARGE_INTEGER due{};
+                due.QuadPart=-LONGLONG(remaining*10000+1);
+                bool armed=timer && SetWaitableTimer(timer,&due,0,nullptr,nullptr,FALSE);
+                MsgWaitForMultipleObjectsEx(armed?1:0,armed?&timer:nullptr,armed?INFINITE:DWORD(remaining+1),
+                                            QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+                if(!PeekMessage(&msg,nullptr,0,0,PM_REMOVE)) continue;
+            }
+            if(msg.message==WM_QUIT) break;
+        } else {
+            if(!ui.locked() && ui.recordDirty && !PeekMessage(&msg,nullptr,0,0,PM_NOREMOVE)) profile.save();
+            if(GetMessage(&msg,nullptr,0,0)<=0) break;
+        }
+        TranslateMessage(&msg);DispatchMessage(&msg);
+    }
+    if(timer) CloseHandle(timer);
     PlaySound(nullptr,nullptr,0);
     return 0;
 }

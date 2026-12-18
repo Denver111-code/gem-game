@@ -14,7 +14,10 @@ static int stable(const Grid* board) {
 static int same(const State* a, const State* b) {
     return !memcmp(a->board.cells.cell,b->board.cells.cell,sizeof a->board.cells.cell)
         && a->board.seed == b->board.seed && a->left == b->left && a->score == b->score
-        && a->lastGain == b->lastGain && a->lastDepth == b->lastDepth;
+        && a->lastGain == b->lastGain && a->lastDepth == b->lastDepth
+        && a->progress == b->progress && a->goal == b->goal && a->charge == b->charge
+        && !memcmp(&a->crystal,&b->crystal,sizeof a->crystal)
+        && !memcmp(&a->ice,&b->ice,sizeof a->ice);
 }
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(log,"FAIL %d line %d: %s\n",id,__LINE__,#expr); goto cleanup; } } while (0)
@@ -202,104 +205,220 @@ int runTests(void) {
     CHECK(game_state(g)->score==50);
     PASS("公共 C 接口，演示提示、回放越界、无效操作保留旧回放、撤销清空回放");
 
-    game_start(g,GEM_CLASSIC,37);
-    State seq[GEM_STEPS];
-    int played=0;
-    while(played<3 && game_status(g)==GEM_RUNNING) {
-        GemMove m;
-        CHECK(game_hint(g,&m));
-        seq[played++]=*game_state(g);
-        CHECK(game_play(g,m.a,m.b)==GEM_PLAYED);
+    State trial={0};
+    RoundPlan plan;
+    GemPos off=pos(-1,-1);
+    trial.board.cells=dead;
+    for(int i=0;i<4;++i) trial.board.cells.cell[0][i]=Blue;
+    trial.board.cells.cell[0][4]=Green;
+    plan_round(&trial,GEM_CRYSTAL,pos(1,2),pos(0,2),0,&plan);
+    CHECK(plan.count==4 && plan.born.cell[0][2]==CR_ROW && !plan.triggers && !plan.effects);
+    trial.board.cells.cell[0][4]=Blue;
+    plan_round(&trial,GEM_CRYSTAL,pos(1,2),pos(0,2),0,&plan);
+    CHECK(plan.count==5 && plan.born.cell[0][2]==CR_PRISM && plan.created==1);
+    trial.board.cells=dead;
+    for(int i=0;i<4;++i) trial.board.cells.cell[i][0]=Blue;
+    trial.board.cells.cell[4][0]=Green;
+    plan_round(&trial,GEM_DAILY,pos(2,1),pos(2,0),0,&plan);
+    CHECK(plan.count==4 && plan.born.cell[2][0]==CR_COL);
+    PASS("横竖四连生成直线水晶，五连生成彩虹，合成当轮不会自爆");
+
+    game_start(g,GEM_CROSS,1);
+    g->mode=GEM_SUMMIT;
+    saved=g->state;
+    CHECK(game_play(g,pos(1,2),pos(2,2))==GEM_PLAYED);
+    one=game_frame(g,0);
+    CHECK(one && one->count==5 && one->born.cell[2][2]==CR_BLAST && one->points==50);
+    CHECK(one->crystalAfter.cell[4][2]==CR_BLAST && one->distance.cell[4][2]==2);
+    CHECK(game_undo(g) && same(&g->state,&saved));
+    trial.board.cells=dead;
+    for(int r=0;r<2;++r) for(int c=0;c<2;++c) trial.board.cells.cell[r][c]=Red;
+    plan_round(&trial,GEM_FROST,off,off,0,&plan);
+    CHECK(plan.count==4 && plan.created==1 && plan.born.cell[0][0]==CR_BLAST);
+    plan_round(&trial,GEM_CLASSIC,off,off,0,&plan);
+    CHECK(!plan.count && !plan.created);
+    PASS("T 形和 2×2 生成爆破水晶，随下落移动并可撤销，基础规则不受影响");
+
+    game_start(g,GEM_CRYSTAL,9);
+    g->state.board.cells=dead;
+    g->state.crystal.cell[2][1]=CR_ROW;
+    g->state.crystal.cell[3][4]=CR_COL;
+    g->state.crystal.cell[1][4]=CR_BLAST;
+    saved=g->state;
+    Grid preview;
+    CHECK(game_preview(g,pos(2,1),pos(3,1),&preview)>11 && same(&saved,&g->state));
+    CHECK(game_play(g,pos(2,1),pos(3,1))==GEM_PLAYED);
+    one=game_frame(g,0);
+    CHECK(one && one->triggers==3 && one->effects==(POWER_AREA|POWER_LINE));
+    CHECK(!memcmp(&one->marked,&preview,sizeof preview));
+    CHECK(one->count==17 && one->points==170 && g->state.left==19);
+    after=g->state;
+    CHECK(game_undo(g) && same(&g->state,&saved));
+    CHECK(game_play(g,pos(2,1),pos(3,1))==GEM_PLAYED && same(&g->state,&after));
+    PASS("无三连也能交换水晶，直线引发三次连锁，预览与实际范围一致，撤销后可重现");
+
+    game_start(g,GEM_DAILY,17);
+    g->state.board.cells=dead;
+    g->state.crystal.cell[0][0]=CR_PRISM;
+    CHECK(game_play(g,pos(0,0),pos(0,1))==GEM_PLAYED);
+    one=game_frame(g,0);
+    CHECK(one->effects==POWER_COLOR && one->triggers==1);
+    for(int r=0;r<6;++r) for(int c=0;c<6;++c)
+        CHECK(one->marked.cell[r][c]==((r==0 && c==1) || one->before.cell[r][c]==Green));
+    CHECK(game_undo(g));
+    g->state.crystal.cell[0][1]=CR_PRISM;
+    CHECK(game_play(g,pos(0,0),pos(0,1))==GEM_PLAYED);
+    one=game_frame(g,0);
+    CHECK(one->count==36 && one->effects==POWER_ALL && one->triggers==2);
+    CHECK(one->points==360 && g->state.left==14);
+    PASS("彩虹交换选择指定颜色，双彩虹清全盘，每格只计分一次");
+
+    game_start(g,GEM_CRYSTAL,14);
+    g->state.board.cells=dead;
+    g->state.crystal.cell[0][1]=CR_BLAST;
+    CHECK(game_play(g,pos(0,1),pos(0,0))==GEM_PLAYED);
+    CHECK(game_frame(g,0)->count==4 && game_frame(g,0)->triggers==1);
+    for(int r=0;r<6;++r) for(int c=0;c<6;++c) trial.crystal.cell[r][c]=CR_BLAST;
+    trial.board.cells=dead;
+    plan_round(&trial,GEM_SUMMIT,pos(1,1),pos(1,1),1,&plan);
+    CHECK(plan.count==36 && plan.triggers==36 && plan.effects==(POWER_AREA|POWER_BURST));
+    PASS("角落爆破自动裁切，星爆连锁触发 36 颗水晶无溢出、无重复");
+
+    for(int seed=1;seed<=100;++seed) {
+        game_start(g,GEM_CRYSTAL,(uint32_t)seed);
+        CHECK(crystal_hint(&g->state,g->mode,NULL,1));
+        plan_round(&g->state,g->mode,off,off,0,&plan);
+        CHECK(!plan.count);
+        while(game_status(g)==GEM_RUNNING) {
+            CHECK(game_hint(g,&suggestion));
+            saved=g->state;
+            CHECK(game_preview(g,suggestion.a,suggestion.b,&preview)>0);
+            CHECK(game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
+            CHECK(!memcmp(&preview,&game_frame(g,0)->marked,sizeof preview));
+            plan_round(&g->state,g->mode,off,off,0,&plan);
+            CHECK(!plan.count);
+            for(int j=0;j<game_frame_count(g);++j) {
+                const Frame* frame=game_frame(g,j);
+                for(int r=0;r<6;++r) for(int c=0;c<6;++c) {
+                    int prev=r-frame->distance.cell[r][c];
+                    int kind=prev<0?0:frame->marked.cell[prev][c]?frame->born.cell[prev][c]:
+                             frame->crystalBefore.cell[prev][c];
+                    CHECK(kind==frame->crystalAfter.cell[r][c]);
+                }
+            }
+            after=g->state;
+            CHECK(game_undo(g) && same(&g->state,&saved));
+            CHECK(game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED && same(&g->state,&after));
+        }
     }
-    CHECK(played==3 && game_undo_count(g)==3 && game_can_undo(g));
-    CHECK(game_undo_many(g,2)==2 && same(&seq[1],game_state(g)) && game_undo_count(g)==1);
-    CHECK(game_undo_many(g,9)==1 && same(&seq[0],game_state(g)) && !game_can_undo(g));
-    CHECK(!game_frame_count(g) && !game_undo_many(g,1));
-    PASS("多步撤销：一次回退两步与全部回退，快照与回放栈一致");
+    PASS("100 局默认挑战，验证开局可合成、提示、预览、逐帧水晶位置、撤销与重做");
 
-    Grid g4;
-    memset(&g4,0,sizeof g4);
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) g4.cell[r][c]=(r+c)%5+1;
-    for(int c=1;c<=4;++c) g4.cell[2][c]=Red;
-    GemPos spawn;
-    CHECK(plan_spawn(&g4,pos(2,2),pos(2,3),&spawn)==GEM_BOMB && gem_valid(spawn));
-    for(int c=1;c<=5;++c) g4.cell[2][c]=Red;
-    CHECK(plan_spawn(&g4,pos(2,2),pos(2,3),&spawn)==GEM_RAINBOW);
-    Grid shape;
-    memset(&shape,0,sizeof shape);
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) shape.cell[r][c]=(r+2*c)%5+1;
-    shape.cell[2][2]=shape.cell[1][2]=shape.cell[3][2]=shape.cell[2][1]=shape.cell[2][3]=Purple;
-    shape.cell[4][2]=shape.cell[0][2]=Blue;
-    RingQueue comp;
-    CHECK(component_bfs(&shape,pos(2,2),&comp)>=5 && comp.count>=5);
-    CHECK(plan_spawn(&shape,pos(2,2),pos(2,3),&spawn)==GEM_BOMB && gem_valid(spawn));
-    PASS("图搜索：四连生成炸弹，五连生成彩虹，十字连通域判为 L/T 形");
+    game_start(g,GEM_LAB,92);
+    CHECK(game_hint(g,&suggestion) && game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
+    CHECK(g->state.crystal.cell[5][0]==CR_PRISM && g->state.crystal.cell[4][4]==CR_PRISM);
+    CHECK(game_undo(g) && g->state.crystal.cell[1][1]==CR_ROW);
+    PASS("练习局第一步按提示合成彩虹，撤销后四种水晶完整保留");
 
-    GemPos none={-1,-1};
-    Board bomb;
-    memset(&bomb,0,sizeof bomb);
-    bomb.seed=1;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) bomb.cells.cell[r][c]=1+(r+c)%5;
-    bomb.power[2][2]=GEM_BOMB;
-    RingQueue bq;
-    queue_init(&bq,GEM_CELLS);
-    enqueue(&bq,pos(2,2));
-    Frame bf;
-    clear_round_power(&bomb,&bq,1,0,&bf,none,GEM_NONE);
-    int marked=0;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) marked+=bf.marked.cell[r][c];
-    CHECK(bf.count>=9 && bf.count==marked && bf.points==10*bf.count && !bomb.power[2][2]);
-    PASS("炸弹触发：3×3 邻域一次入队，按去重格数计分");
+    game_start(g,GEM_FROST,16);
+    saved=g->state;
+    CHECK(!game_can_burst(g) && game_burst(g,pos(3,1))==GEM_INVALID && same(&saved,&g->state));
+    g->state.charge=GEM_CHARGE;
+    saved=g->state;
+    CHECK(game_can_burst(g) && game_burst(g,pos(-1,1))==GEM_INVALID && !game_can_undo(g));
+    CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && g->state.left==16);
+    one=game_frame(g,0);
+    CHECK(one && one->count==11 && one->chargeAfter==0 && one->effects==POWER_BURST);
+    CHECK(one->progressBefore==0 && one->progressAfter==4 && one->points==110);
+    CHECK(one->iceBefore.cell[0][1] && !one->iceAfter.cell[0][1]);
+    after=g->state;
+    CHECK(game_undo(g) && same(&saved,&g->state) && !game_frame_count(g));
+    CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && same(&after,&g->state));
+    PASS("星爆拒绝能量不足和越界，清 11 格、消耗 1 步、破 4 块冰，可撤销重做");
 
-    Board rb;
-    memset(&rb,0,sizeof rb);
-    rb.seed=1;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) rb.cells.cell[r][c]=1+(r+c)%5;
-    int color=rb.cells.cell[2][2], total=0;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) total+=rb.cells.cell[r][c]==color;
-    rb.power[2][2]=GEM_RAINBOW;
-    RingQueue rq;
-    queue_init(&rq,GEM_CELLS);
-    enqueue(&rq,pos(2,2));
-    Frame rf;
-    clear_round_power(&rb,&rq,2,0,&rf,none,GEM_NONE);
-    CHECK(rf.count>=total && rf.count<=GEM_CELLS && rf.points==20*rf.count);
-    PASS("彩虹触发：同色宝石一次清空，级联倍数参与计分");
-
-    Grid crossPriority;
-    memset(&crossPriority,0,sizeof crossPriority);
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c)
-        crossPriority.cell[r][c]=(r+2*c)%5+1;
-    for(int r=1;r<=4;++r) crossPriority.cell[r][1]=Red;
-    for(int c=1;c<=5;++c) crossPriority.cell[5][c]=Blue;
-    CHECK(plan_spawn(&crossPriority,pos(2,1),pos(5,3),&spawn)==GEM_RAINBOW);
-    CHECK(gem_valid(spawn) && spawn.r==5 && spawn.c==3);
-    PASS("双端点优先级：一端四连、另一端五连时仍生成彩虹");
-
-    Board chain;
-    memset(&chain,0,sizeof chain);
-    chain.seed=1;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c)
-        chain.cells.cell[r][c]=1+(r+c)%5;
-    chain.power[1][1]=GEM_BOMB;
-    chain.power[4][4]=GEM_BOMB;
-    RingQueue cq;
-    queue_init(&cq,GEM_CELLS);
-    int seeded=0;
-    enqueue(&cq,pos(1,1)); ++seeded;
-    enqueue(&cq,pos(4,4)); ++seeded;
-    for(int r=0;r<GEM_N && seeded<30;++r) for(int c=0;c<GEM_N && seeded<30;++c) {
-        if ((r==1 && c==1) || (r==4 && c==4)) continue;
-        enqueue(&cq,pos(r,c)); ++seeded;
+    game_start(g,GEM_DAILY,20261218);
+    saved=g->state;
+    for(int i=0;i<15;++i) {
+        CHECK(game_hint(g,&suggestion) && game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
+        CHECK(g->state.left==14-i && g->state.charge<=GEM_CHARGE);
     }
-    Frame cf;
-    clear_round_power(&chain,&cq,1,0,&cf,none,GEM_NONE);
-    int cmarked=0;
-    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) cmarked+=cf.marked.cell[r][c];
-    CHECK(seeded==30 && !cq.count && cf.count==33);
-    CHECK(cmarked==cf.count && cf.points==10*cf.count);
-    CHECK(cf.marked.cell[5][3] && cf.marked.cell[5][4] && cf.marked.cell[5][5]);
-    PASS("连锁炸弹：初始队列 30 格与展开范围重叠，补入的 3 格全部消除");
+    after=g->state;
+    CHECK(game_status(g)==GEM_COMPLETE && !game_hint(g,&suggestion) && !game_can_burst(g));
+    CHECK(game_undo(g) && game_status(g)==GEM_RUNNING);
+    game_start(g,GEM_DAILY,20261218);
+    CHECK(same(&saved,&g->state));
+    for(int i=0;i<15;++i)
+        CHECK(game_hint(g,&suggestion) && game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
+    CHECK(same(&after,&g->state));
+    game_start(g,GEM_DAILY,20261219);
+    CHECK(memcmp(&saved.board.cells,&g->state.board.cells,sizeof(Grid)));
+    PASS("每日 15 步独立结算，同一天的初盘、补充和终盘可重复，跨日更换");
+
+    for(int mode=GEM_STARS;mode<=GEM_DAILY;++mode) {
+        int wins=0,total=0;
+        for(uint32_t i=1;i<=100;++i) {
+            game_start(g,(GameMode)mode,i);
+            int initial=g->state.left;
+            CHECK(stable(&g->state.board.cells));
+            while(game_status(g)==GEM_RUNNING) {
+                saved=g->state;
+                if(game_can_burst(g)) {
+                    int best=-1;
+                    GemPos center={0,0};
+                    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+                        int value=0;
+                        for(int y=0;y<GEM_N;++y) for(int x=0;x<GEM_N;++x)
+                            if(y==r || x==c) value+=mode==GEM_FROST?saved.ice.cell[y][x]:
+                                saved.board.cells.cell[y][x]==Yellow;
+                        if(value>best) {best=value;center=pos(r,c);}
+                    }
+                    CHECK(game_burst(g,center)==GEM_PLAYED);
+                } else {
+                    CHECK(game_hint(g,&suggestion) && game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
+                }
+                plan_round(&g->state,g->mode,off,off,0,&plan);
+                CHECK(!plan.count && crystal_hint(&g->state,g->mode,NULL,0) && g->state.left==saved.left-1);
+                int gained=0;
+                for(int k=0;k<game_frame_count(g);++k) {
+                    const Frame* frame=game_frame(g,k);
+                    CHECK(frame->points==frame->count*10*(k+1) && frame->scoreBefore==saved.score+gained);
+                    int n=0;
+                    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c)
+                        if(frame->marked.cell[r][c]) {
+                            n++;
+                            if(mode==GEM_STARS && frame->before.cell[r][c]==Yellow) saved.progress++;
+                            if(saved.ice.cell[r][c]) {saved.ice.cell[r][c]=0;saved.progress++;}
+                        }
+                    CHECK(frame->count==n && frame->progressAfter==saved.progress);
+                    CHECK(frame->chargeAfter>=0 && frame->chargeAfter<=GEM_CHARGE);
+                    gained+=frame->points;
+                }
+                CHECK(g->state.score==saved.score+gained && g->state.progress==saved.progress);
+                CHECK(!memcmp(&saved.ice,&g->state.ice,sizeof(Grid)));
+                ++total;
+            }
+            if(game_status(g)==GEM_WON) ++wins;
+            else CHECK(!g->state.left && game_status(g)==(mode==GEM_DAILY?GEM_COMPLETE:GEM_LOST));
+            CHECK(g->state.left<initial);
+        }
+        fprintf(log,"mode=%d games=100 moves=%d wins=%d\n",mode,total,wins);
+        CHECK(mode==GEM_DAILY || wins>0);
+    }
+    PASS("400 局关卡及每日模拟，检查逐帧计分、技能与目标进度、终局及棋盘稳定性");
+
+    for(int mode=GEM_STARS;mode<=GEM_SUMMIT;++mode) {
+        game_start(g,(GameMode)mode,1);
+        CHECK(game_rating(g)==0);
+        g->state.score=g->state.progress=g->state.goal;
+        g->state.left=mode==GEM_FROST?12:9;
+        CHECK(game_rating(g)==3);
+        --g->state.left;
+        CHECK(game_rating(g)==2);
+        g->state.left=0;
+        CHECK(game_rating(g)==1);
+    }
+    game_start(g,GEM_CLASSIC,1);g->state.score=GEM_TARGET;
+    CHECK(game_status(g)==GEM_WON && game_rating(g)==0);
+    PASS("关卡达标才有星级，三星、二星与最后一步通关边界，经典不评级");
 
     fprintf(log,"%d/%d PASS\n",id-1,id-1);
     result=0;

@@ -45,6 +45,7 @@
       <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <ClInclude Include="ui\Art.h" />
+    <ClInclude Include="ui\Buffer.h" />
     <ClInclude Include="ui\Session.h" />
     <ResourceCompile Include="Assets.rc" />
     <Image Include="Valley.png" />

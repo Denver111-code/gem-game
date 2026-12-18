@@ -40,7 +40,6 @@ static int draw(Board* b) {
 
 static void reset_board(Board* b) {
     int (*cells)[GEM_N] = b->cells.cell;
-    memset(b->power, 0, sizeof b->power);
     for (int trial = 0; trial < 32; ++trial) {
         for (int r = 0; r < GEM_N; ++r) {
             for (int c = 0; c < GEM_N; ++c) {
@@ -56,11 +55,8 @@ static void reset_board(Board* b) {
     b->cells = sample;
 }
 
-/* 从下向上稳定压缩每一列，空位从下到上补入新宝石。
-   特殊宝石标记随原宝石一起下落，新补入的格子标记为普通。 */
+/* 从下向上稳定压缩每一列，空位从下到上补入新宝石。 */
 void board_drop(Board* b, Grid* distance) {
-    unsigned char old[GEM_N][GEM_N], now[GEM_N][GEM_N] = {0};
-    memcpy(old, b->power, sizeof old);
     for (int c = 0; c < GEM_N; ++c) {
         int write = GEM_N - 1;
         for (int r = GEM_N - 1; r >= 0; --r) {
@@ -68,7 +64,6 @@ void board_drop(Board* b, Grid* distance) {
             if (stone == Empty) continue;
             b->cells.cell[write][c] = stone;
             distance->cell[write][c] = write - r;
-            now[write][c] = old[r][c];
             --write;
         }
         for (int r = write; r >= 0; --r) {
@@ -76,7 +71,6 @@ void board_drop(Board* b, Grid* distance) {
             distance->cell[r][c] = write + 1;
         }
     }
-    memcpy(b->power, now, sizeof now);
 }
 
 static GemPos locate(int vertical, int line, int offset) {
@@ -112,33 +106,6 @@ void scan(const Grid* g, RingQueue* q) {
             }
         }
     }
-}
-
-/* 第二版：图搜索。四邻域 BFS 找同色连通区域，返回区域大小并把格子写进 out。 */
-int component_bfs(const Grid* g, GemPos start, RingQueue* out) {
-    int seen[GEM_N][GEM_N] = {0};
-    GemPos found[GEM_CELLS];
-    GemPos work[GEM_CELLS];
-    int head = 0, tail = 0, n = 0;
-    if (!gem_valid(start) || g->cell[start.r][start.c] == Empty) return 0;
-    int color = g->cell[start.r][start.c];
-    seen[start.r][start.c] = 1;
-    work[tail++] = start;
-    while (head < tail) {
-        GemPos p = work[head++];
-        found[n++] = p;
-        GemPos nb[4] = {{p.r-1,p.c},{p.r+1,p.c},{p.r,p.c-1},{p.r,p.c+1}};
-        for (int i = 0; i < 4; ++i) {
-            GemPos t = nb[i];
-            if (gem_valid(t) && !seen[t.r][t.c] && g->cell[t.r][t.c] == color) {
-                seen[t.r][t.c] = 1;
-                work[tail++] = t;
-            }
-        }
-    }
-    queue_init(out, GEM_CELLS);
-    for (int i = 0; i < n; ++i) enqueue(out, found[i]);
-    return n;
 }
 
 /* 输入是已经稳定且填满的棋盘，交换后的新连线必经过一个交换端点。 */
@@ -178,122 +145,20 @@ int find_hint(const Grid* board, GemMove* out) {
     return 0;
 }
 
-/* 第二版：消除前先展开特殊宝石效果，炸弹覆盖 3×3，彩虹覆盖全盘同色。
-   所有格子仍先进队列、去重后一次性清空，计分公式保持 v1 不变。 */
-int clear_round_power(Board* b, RingQueue* q, int depth, int score, Frame* f,
-                      GemPos spawn, int power) {
-    int seen[GEM_N][GEM_N] = {0};
-    int queued[GEM_N][GEM_N] = {0};
-    GemPos list[GEM_CELLS];
-    int n = 0;
+void clear_round(Board* b, RingQueue* q, int depth, int score, Frame* f) {
     GemPos p;
     memset(f, 0, sizeof *f);
     f->before = b->cells;
-    memcpy(f->powerBefore, b->power, sizeof b->power);
-    /* 初始队列里的格子先登记为已入队：否则炸弹展开时
-       会把队列里尚未处理的格子重复入队，占满容量并漏消。 */
-    {
-        int initial = q->count;
-        for (int i = 0; i < initial; ++i) {
-            GemPos t;
-            if (!dequeue(q, &t)) break;
-            if (gem_valid(t)) queued[t.r][t.c] = 1;
-            enqueue(q, t);
-        }
-    }
     while (dequeue(q, &p)) {
-        if (!gem_valid(p) || seen[p.r][p.c]) continue;
-        seen[p.r][p.c] = 1;
-        list[n++] = p;
-        int pw = b->power[p.r][p.c];
-        if (pw == GEM_BOMB) {
-            for (int dr = -1; dr <= 1; ++dr)
-                for (int dc = -1; dc <= 1; ++dc) {
-                    GemPos t = {p.r+dr, p.c+dc};
-                    if (gem_valid(t) && !queued[t.r][t.c] && b->cells.cell[t.r][t.c] != Empty &&
-                        enqueue(q, t)) {
-                        queued[t.r][t.c] = 1;
-                    }
-                }
-        } else if (pw == GEM_RAINBOW) {
-            int color = b->cells.cell[p.r][p.c];
-            for (int r = 0; r < GEM_N; ++r)
-                for (int c = 0; c < GEM_N; ++c)
-                    if (!queued[r][c] && b->cells.cell[r][c] == color) {
-                        GemPos t = {r, c};
-                        if (enqueue(q, t)) queued[r][c] = 1;
-                    }
-        }
+        f->marked.cell[p.r][p.c] = 1;
+        b->cells.cell[p.r][p.c] = Empty;
+        ++f->count;
     }
-    for (int i = 0; i < n; ++i) {
-        GemPos t = list[i];
-        f->marked.cell[t.r][t.c] = 1;
-        b->cells.cell[t.r][t.c] = Empty;
-    }
-    f->count = n;
-    f->points = 10 * depth * n;
+    f->points = 10 * depth * f->count;
     f->scoreBefore = score;
     f->scoreAfter = score + f->points;
     board_drop(b, &f->distance);
     f->after = b->cells;
-    if (gem_valid(spawn) && power) b->power[spawn.r][spawn.c] = (unsigned char)power;
-    memcpy(f->powerAfter, b->power, sizeof b->power);
-    return f->points;
-}
-
-void clear_round(Board* b, RingQueue* q, int depth, int score, Frame* f) {
-    GemPos none = {-1, -1};
-    clear_round_power(b, q, depth, score, f, none, 0);
-}
-
-/* 第二版：判断四连、五连或 L/T 连通域，决定生成哪种特殊宝石。 */
-static int run_length(const Grid* g, GemPos p, int vertical) {
-    int color = g->cell[p.r][p.c];
-    int len = 1;
-    for (int sign = -1; sign <= 1; sign += 2)
-        for (int k = 1; k <= GEM_N; ++k) {
-            GemPos t = {p.r + sign*k*(vertical?1:0), p.c + sign*k*(vertical?0:1)};
-            if (!gem_valid(t) || g->cell[t.r][t.c] != color) break;
-            ++len;
-        }
-    return len;
-}
-
-int plan_spawn(const Grid* g, GemPos a, GemPos b, GemPos* spawn) {
-    GemPos seeds[2] = {a, b};
-    spawn->r = -1; spawn->c = -1;
-    /* 三遍扫描确定优先级：五连 > 四连 > L/T。
-       必须在两个端点都看完五连之后再判四连，
-       否则端点 a 的四连会挡住端点 b 的五连。 */
-    for (int i = 0; i < 2; ++i) {
-        GemPos s = seeds[i];
-        if (!gem_valid(s)) continue;
-        int h = run_length(g, s, 0), v = run_length(g, s, 1);
-        if (h >= 5 || v >= 5) { *spawn = s; return GEM_RAINBOW; }
-    }
-    for (int i = 0; i < 2; ++i) {
-        GemPos s = seeds[i];
-        if (!gem_valid(s)) continue;
-        int h = run_length(g, s, 0), v = run_length(g, s, 1);
-        if (h >= 4 || v >= 4) { *spawn = s; return GEM_BOMB; }
-    }
-    for (int i = 0; i < 2; ++i) {
-        GemPos s = seeds[i];
-        if (!gem_valid(s)) continue;
-        RingQueue comp;
-        if (component_bfs(g, s, &comp) >= 5) {
-            int minr = GEM_N, maxr = -1, minc = GEM_N, maxc = -1;
-            GemPos p;
-            while (dequeue(&comp, &p)) {
-                if (p.r < minr) minr = p.r;
-                if (p.r > maxr) maxr = p.r;
-                if (p.c < minc) minc = p.c;
-                if (p.c > maxc) maxc = p.c;
-            }
-            if (maxr > minr && maxc > minc) { *spawn = s; return GEM_BOMB; }
-        }
-    }
-    return GEM_NONE;
 }
 
 Game* game_create(void) {
@@ -308,6 +173,21 @@ void game_destroy(Game* game) {
     free(game);
 }
 
+static const GemPos noCell={-1,-1};
+
+/* 开局没有自动消除，优先挑选一步就能合成水晶的布局。 */
+static void fresh_layout(State* s, GameMode mode) {
+    memset(&s->crystal,0,sizeof s->crystal);
+    if(!has_crystals(mode)) {reset_board(&s->board);return;}
+    for(int i=0;i<64;++i) {
+        RoundPlan plan;
+        reset_board(&s->board);
+        plan_round(s,mode,noCell,noCell,0,&plan);
+        if(!plan.count && crystal_hint(s,mode,NULL,1)) return;
+    }
+    s->board.cells=sample;
+}
+
 void game_start(Game* game, GameMode mode, uint32_t seed) {
     State* s = &game->state;
     memset(s, 0, sizeof *s);
@@ -316,6 +196,17 @@ void game_start(Game* game, GameMode mode, uint32_t seed) {
     game->mode = mode;
     game->rebuilt = 0;
     s->left = GEM_STEPS;
+    s->goal = GEM_TARGET;
+    if (mode == GEM_STARS) { s->left = 14; s->goal = 12; }
+    if (mode == GEM_FROST) {
+        s->left = 17;
+        const GemPos frozen[] = {{0,1},{0,4},{2,0},{2,5},{3,2},{3,3},{5,1},{5,4}};
+        s->goal = (int)(sizeof frozen/sizeof frozen[0]);
+        for (int i=0; i<s->goal; ++i) s->ice.cell[frozen[i].r][frozen[i].c]=1;
+    }
+    if (mode == GEM_SUMMIT) { s->left = 18; s->goal = 1550; }
+    if (mode == GEM_DAILY)  { s->left = 15; s->goal = 0; }
+    if (game_power_mode(game)) s->charge = 6;
     if (mode == GEM_CASCADE) {
         s->board.seed = 10;
         s->board.cells = sample;
@@ -323,56 +214,129 @@ void game_start(Game* game, GameMode mode, uint32_t seed) {
         s->board.seed = 1;
         s->board.cells = cross;
     } else {
-        s->board.seed = seed ? seed : 1;
-        reset_board(&s->board);
+        s->board.seed = mode==GEM_LAB ? 17u : (seed ? seed : 1u);
+        fresh_layout(s,mode);
+        if(mode==GEM_LAB) {
+            s->crystal.cell[1][1]=CR_ROW;
+            s->crystal.cell[1][4]=CR_COL;
+            s->crystal.cell[4][1]=CR_BLAST;
+            s->crystal.cell[4][4]=CR_PRISM;
+        }
     }
 }
 
 GameStatus game_status(const Game* g) {
-    if (g->state.score >= GEM_TARGET) return GEM_WON;
+    if (g->mode == GEM_DAILY) return g->state.left ? GEM_RUNNING : GEM_COMPLETE;
+    int collected = g->mode==GEM_STARS || g->mode==GEM_FROST;
+    if ((collected ? g->state.progress : g->state.score) >= g->state.goal) return GEM_WON;
     return g->state.left ? GEM_RUNNING : GEM_LOST;
+}
+
+/* 三个关卡的评级按实际步数确定，未通关为 0 星。 */
+int game_rating(const Game* g) {
+    if(game_status(g)!=GEM_WON) return 0;
+    int left=g->state.left;
+    switch(g->mode) {
+    case GEM_STARS:  return 1+(left>=6)+(left>=9);
+    case GEM_FROST:  return 1+(left>=8)+(left>=12);
+    case GEM_SUMMIT: return 1+(left>=5)+(left>=9);
+    default: return 0;
+    }
+}
+
+int game_power_mode(const Game* g) {
+    return g->mode==GEM_STARS || g->mode==GEM_FROST || g->mode==GEM_SUMMIT || g->mode==GEM_DAILY;
+}
+int game_can_burst(const Game* g) {
+    return game_power_mode(g) && game_status(g)==GEM_RUNNING && g->state.charge>=GEM_CHARGE;
 }
 
 int game_hint(const Game* g, GemMove* out) {
     if (!out || game_status(g) != GEM_RUNNING) return 0;
-    if (!game_can_undo(g) && (g->mode == GEM_CROSS || g->mode == GEM_CASCADE)) {
+    if (g->mode==GEM_LAB && !game_can_undo(g)) {
+        GemMove makePrism={{3,0},{3,1}};
+        *out=makePrism;
+        return 1;
+    }
+    if (!game_can_undo(g) && (g->mode == GEM_CASCADE || g->mode == GEM_CROSS)) {
         int r = g->mode == GEM_CROSS ? 1 : 2;
         GemMove demo = {{r,2},{r+1,2}};
         *out = demo;
         return 1;
     }
+    if (has_crystals(g->mode)) return crystal_hint(&g->state,g->mode,out,0);
     return find_hint(&g->state.board.cells, out);
 }
 
 /* 整个回合先在副本中计算。无效交换或内存分配失败都不改变原局和旧回放。 */
-PlayResult play_limited(Game* g, GemPos a, GemPos b, int maxRounds) {
+static PlayResult resolve(Game* g, GemPos a, GemPos b, int maxRounds, int burst) {
     if (maxRounds < 1 || maxRounds > GEM_LIMIT || game_status(g) != GEM_RUNNING ||
-        !gem_adjacent(a,b)) return GEM_INVALID;
+        (burst ? !gem_valid(a) || !game_can_burst(g) : !gem_adjacent(a,b))) return GEM_INVALID;
     State next = g->state;
-    grid_exchange(&next.board.cells, a, b);
-    RingQueue pending;
-    scan(&next.board.cells, &pending);
-    if (!pending.count) return GEM_NO_MATCH;
+    if (!burst) {
+        grid_exchange(&next.board.cells,a,b);
+        grid_exchange(&next.crystal,a,b);
+    }
+    RoundPlan plan;
+    plan_round(&next,g->mode,a,b,burst,&plan);
+    if(!plan.count) return GEM_NO_MATCH;
 
-    GemPos spawn = {-1, -1};
-    int power = g->mode == GEM_ARCADE ? plan_spawn(&next.board.cells, a, b, &spawn) : GEM_NONE;
     SeqList frames = {0};
     --next.left;
-    while (pending.count && frames.used < maxRounds) {
-        Frame f;
-        clear_round_power(&next.board, &pending, frames.used+1, next.score, &f, spawn, power);
-        spawn.r = -1; spawn.c = -1; power = GEM_NONE;  /* 特殊宝石只在第一轮的消除处生成 */
+    while (plan.count && frames.used < maxRounds) {
+        Frame f={0};
+        int manual = burst && frames.used==0;
+        f.effects=plan.effects;
+        f.triggers=plan.triggers;
+        f.before=next.board.cells;
+        f.crystalBefore=next.crystal;
+        f.born=plan.born;
+        f.marked=plan.marked;
+        f.count=plan.count;
+        f.points=f.count*10*(frames.used+1);
+        f.scoreBefore=next.score;
+        f.scoreAfter=next.score+f.points;
+        /* 原宝石计分一次，合成点替换为同色水晶，然后一起稳定压缩。 */
+        for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+            if(!f.marked.cell[r][c]) continue;
+            next.crystal.cell[r][c]=f.born.cell[r][c];
+            if(!f.born.cell[r][c]) next.board.cells.cell[r][c]=Empty;
+        }
+        board_drop(&next.board,&f.distance);
+        for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+            int from=r-f.distance.cell[r][c];
+            if(from>=0) f.crystalAfter.cell[r][c]=next.crystal.cell[from][c];
+        }
+        next.crystal=f.crystalAfter;
+        f.after=next.board.cells;
+        f.iceBefore=next.ice;
+        f.progressBefore=next.progress;
+        f.chargeBefore=next.charge;
+        if(game_power_mode(g)) {
+            for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+                if(!f.marked.cell[r][c]) continue;
+                if(g->mode==GEM_STARS && f.before.cell[r][c]==Yellow) ++next.progress;
+                if(next.ice.cell[r][c]) {next.ice.cell[r][c]=0; ++next.progress;}
+            }
+            /* 主动技能清出的 11 格不自充，后续级联可继续蓄能。 */
+            next.charge = manual ? 0 : next.charge+f.count;
+            if(next.charge>GEM_CHARGE) next.charge=GEM_CHARGE;
+        }
+        f.chargeAfter=next.charge;
+        f.progressAfter=next.progress;
+        f.iceAfter=next.ice;
         if (!list_append(&frames, &f)) {
             list_free(&frames);
             return GEM_NO_MEMORY;
         }
         next.score = f.scoreAfter;
-        scan(&next.board.cells, &pending);
+        plan_round(&next,g->mode,noCell,noCell,0,&plan);
     }
     next.lastDepth = frames.used;
     next.lastGain = next.score - g->state.score;
-    int rebuild = pending.count || !find_hint(&next.board.cells, NULL);
-    if (rebuild) reset_board(&next.board);
+    int rebuild=plan.count || !(has_crystals(g->mode)?crystal_hint(&next,g->mode,NULL,0):
+                                find_hint(&next.board.cells,NULL));
+    if (rebuild) fresh_layout(&next,g->mode);
 
     if (!stack_push(&g->history, &g->state)) {
         list_free(&frames);
@@ -385,27 +349,23 @@ PlayResult play_limited(Game* g, GemPos a, GemPos b, int maxRounds) {
     return GEM_PLAYED;
 }
 
+PlayResult game_burst(Game* g, GemPos target) {
+    return resolve(g,target,target,GEM_LIMIT,1);
+}
+
+PlayResult play_limited(Game* g, GemPos a, GemPos b, int maxRounds) {
+    return resolve(g,a,b,maxRounds,0);
+}
+
 PlayResult game_play(Game* g, GemPos a, GemPos b) {
     return play_limited(g, a, b, GEM_LIMIT);
 }
 
-int game_undo_many(Game* g, int steps) {
-    int n = 0;
-    if (!g || steps <= 0) return 0;
-    while (n < steps && stack_pop(&g->history, &g->state)) ++n;
-    if (n) {
-        list_free(&g->frames);
-        g->rebuilt = 0;
-    }
-    return n;
-}
-
-int game_undo(Game* g) { return game_undo_many(g, 1) ? 1 : 0; }
-
-int game_undo_count(const Game* g) { return g ? g->history.used : 0; }
-
-int game_power(const Game* g, GemPos p) {
-    return (g && gem_valid(p)) ? g->state.board.power[p.r][p.c] : GEM_NONE;
+int game_undo(Game* g) {
+    if (!stack_pop(&g->history, &g->state)) return 0;
+    list_free(&g->frames);
+    g->rebuilt = 0;
+    return 1;
 }
 
 int game_can_undo(const Game* g) { return g->history.used != 0; }

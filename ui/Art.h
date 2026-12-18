@@ -60,5 +60,25 @@ struct Art {
     Art(const Art&)=delete;
     Art& operator=(const Art&)=delete;
 };
-void render(Graphics& g,const Session& ui,const Art& art);
+enum class Layer { All, Base, Hud, Stats, Marks, Motion };
+struct Sprites {
+    Bitmap* tile[6]{};
+    float zoom=1,left=0,top=0;
+    int size=0;
+    ~Sprites(){for(auto ptr:tile) delete ptr;}
+    void prepare(const Art& art,float z,float x,float y) {
+        zoom=z;left=x;top=y;
+        int dim=int(S*z+.5f);
+        if (size==dim) return;
+        size=dim;
+        for(int k=1;k<=5;++k) {
+            delete tile[k];
+            tile[k]=new Bitmap(size,size,PixelFormat32bppPARGB);
+            Graphics g(tile[k]);g.Clear(0);
+            g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            g.DrawImage(art.jewels[k],0,0,size,size);
+        }
+    }
+};
+void render(Graphics& g,const Session& ui,const Art& art,Layer layer=Layer::All,const Sprites* sprites=nullptr);
 }

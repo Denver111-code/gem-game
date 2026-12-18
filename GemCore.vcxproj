@@ -37,6 +37,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="core\Game.c" />
+    <ClCompile Include="core\Crystals.c" />
     <ClCompile Include="core\Structures.c" />
     <ClInclude Include="core\Game.h" />
     <ClInclude Include="core\Structures.h" />
