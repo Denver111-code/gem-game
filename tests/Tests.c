@@ -127,7 +127,7 @@ int runTests(void) {
             ++moves;
         }
     }
-    CHECK(moves==7920 && maxDepth==8 && rebuilds==0);
+    CHECK(moves==7893 && maxDepth==9 && rebuilds==2);
     PASS("种子 1 至 500，逐轮核对得分，检查步数、满盘、合法交换和残余匹配");
     fprintf(log,"games=500 moves=%d maxDepth=%d rebuilds=%d\n",moves,maxDepth,rebuilds);
 
@@ -334,6 +334,29 @@ int runTests(void) {
     CHECK(game_undo(g) && same(&saved,&g->state) && !game_frame_count(g));
     CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && same(&after,&g->state));
     PASS("星爆拒绝能量不足和越界，清 11 格、消耗 1 步、破 4 块冰，可撤销重做");
+
+    game_start(g,GEM_STARS,7);
+    g->state.charge=GEM_CHARGE;
+    g->state.crystal.cell[3][3]=CR_BLAST;
+    saved=g->state;
+    CHECK(game_burst(g,pos(3,3))==GEM_PLAYED);
+    one=game_frame(g,0);
+    CHECK(one && one->count>11 && (one->effects & POWER_BURST));
+    CHECK(one->chargeAfter==one->count-11 && one->chargeAfter<GEM_CHARGE);
+    CHECK(game_undo(g) && same(&saved,&g->state));
+    PASS("星爆命中爆破水晶，额外清除格子照常回充，撤销可恢复");
+
+    int freq[6]={0}, samples=0;
+    for(uint32_t seed=1;seed<=400;++seed) {
+        game_start(g,GEM_CLASSIC,seed);
+        for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+            ++freq[g->state.board.cells.cell[r][c]];
+            ++samples;
+        }
+    }
+    CHECK(samples>=10000);
+    for(int k=1;k<=5;++k) CHECK(freq[k]>samples/8);
+    PASS("建盘颜色分布，1.4 万格每种颜色都不低于八分之一");
 
     game_start(g,GEM_DAILY,20261218);
     saved=g->state;

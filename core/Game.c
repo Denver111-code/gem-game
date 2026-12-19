@@ -15,6 +15,11 @@ static const Grid cross = {{
     {2,4,1,3,4,1}, {4,2,4,4,2,5}, {1,4,3,4,1,1},
     {2,5,4,5,3,5}, {2,2,4,4,1,2}, {5,1,2,1,4,2}
 }};
+/* 练习局的提示步固定为 (3,0)-(3,1)，棋盘也固定，避免建盘规则变化影响教学。 */
+static const Grid lab = {{
+    {1,2,3,1,5,2}, {4,5,5,4,5,3}, {4,3,4,1,1,2},
+    {2,4,2,5,5,4}, {4,1,3,4,4,5}, {4,3,3,2,4,3}
+}};
 
 int gem_valid(GemPos p) {
     return p.r >= 0 && p.r < GEM_N && p.c >= 0 && p.c < GEM_N;
@@ -44,9 +49,10 @@ static void reset_board(Board* b) {
         for (int r = 0; r < GEM_N; ++r) {
             for (int c = 0; c < GEM_N; ++c) {
                 int x = draw(b);
+                /* 撞色时重抽，避免顺延让某些颜色出现概率偏高。 */
                 while ((r >= 2 && cells[r-1][c] == x && cells[r-2][c] == x) ||
                        (c >= 2 && cells[r][c-1] == x && cells[r][c-2] == x))
-                    x = x % 5 + 1;
+                    x = draw(b);
                 cells[r][c] = x;
             }
         }
@@ -213,15 +219,16 @@ void game_start(Game* game, GameMode mode, uint32_t seed) {
     } else if (mode == GEM_CROSS) {
         s->board.seed = 1;
         s->board.cells = cross;
+    } else if(mode==GEM_LAB) {
+        s->board.seed = 17u;
+        s->board.cells = lab;
+        s->crystal.cell[1][1]=CR_ROW;
+        s->crystal.cell[1][4]=CR_COL;
+        s->crystal.cell[4][1]=CR_BLAST;
+        s->crystal.cell[4][4]=CR_PRISM;
     } else {
-        s->board.seed = mode==GEM_LAB ? 17u : (seed ? seed : 1u);
+        s->board.seed = seed ? seed : 1u;
         fresh_layout(s,mode);
-        if(mode==GEM_LAB) {
-            s->crystal.cell[1][1]=CR_ROW;
-            s->crystal.cell[1][4]=CR_COL;
-            s->crystal.cell[4][1]=CR_BLAST;
-            s->crystal.cell[4][4]=CR_PRISM;
-        }
     }
 }
 
@@ -325,8 +332,9 @@ static PlayResult resolve(Game* g, GemPos a, GemPos b, int maxRounds, int burst)
                 if(g->mode==GEM_STARS && f.before.cell[r][c]==Yellow) ++next.progress;
                 if(next.ice.cell[r][c]) {next.ice.cell[r][c]=0; ++next.progress;}
             }
-            /* 主动技能清出的 11 格不自充，后续级联可继续蓄能。 */
-            next.charge = manual ? 0 : next.charge+f.count;
+            /* 主动星爆直接清出的 11 格不自充；同轮被命中的水晶连带清除的格子仍照常蓄能。 */
+            int gain = manual ? (f.count > 11 ? f.count - 11 : 0) : f.count;
+            next.charge = (manual ? 0 : next.charge) + gain;
             if(next.charge>GEM_CHARGE) next.charge=GEM_CHARGE;
         }
         f.chargeAfter=next.charge;

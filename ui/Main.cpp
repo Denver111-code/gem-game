@@ -35,7 +35,10 @@ uint32_t newSeed() {
 }
 // 仅记住分数、关卡星级和偏好。用户目录不可写时仍可在内存中游玩。
 struct Profile {
+    static constexpr int Version=1;
     wchar_t filename[MAX_PATH]{};
+    double nextRetry=0; // 写失败后退避，避免每次消息循环都重复访问磁盘。
+    int failures=0;
     const wchar_t* keys[5]={L"Classic",L"Stars",L"Frost",L"Summit",L"Daily"};
     const wchar_t* medals[3]={L"StarsRating",L"FrostRating",L"SummitRating"};
     int read(const wchar_t* key,int limit) const {
@@ -53,26 +56,46 @@ struct Profile {
     }
     void readValues() const {
         ui.day=today();
+        int version=read(L"Version",Version);
+        // 旧版本没有版本键，按 v1 读取；更高版本不认识则忽略，保留安全默认值。
+        if(version>Version) return;
         ui.effects=!read(L"ReduceMotion",1);ui.night=read(L"Night",1)!=0;
         ui.speed=read(L"Speed",2);ui.sound=read(L"Sound",1)!=0;
         for(int i=0;i<5;++i) ui.best[i]=read(keys[i],99999999);
         for(int i=0;i<3;++i) ui.stars[i]=read(medals[i],3);
         if(uint32_t(read(L"Day",99999999))!=ui.day) ui.best[4]=0;
+        if(version<Version) ui.recordDirty=true; // 迁移入口：旧格式读入后回写为新版本。
     }
     void save() {
-        if(!ui.recordDirty || !filename[0]) return;
+        if(!ui.recordDirty || !filename[0] || nowMs()<nextRetry) return;
         // 把整组设置合并为一次写入，避免每次刷新纪录连续访问磁盘。
         wchar_t section[512]{};
         int offset=0;
         auto add=[&](const wchar_t* key,int value) {
             offset+=swprintf_s(section+offset,512-offset,L"%s=%d",key,value)+1;
         };
+        add(L"Version",Version);
         add(L"ReduceMotion",!ui.effects);add(L"Night",ui.night);
         add(L"Speed",ui.speed);add(L"Sound",ui.sound);
         add(L"Day",int(ui.day));
         for(int i=0;i<5;++i) add(keys[i],ui.best[i]);
         for(int i=0;i<3;++i) add(medals[i],ui.stars[i]);
-        if(WritePrivateProfileSectionW(L"Game",section,filename)) ui.recordDirty=false;
+        // 先写临时文件再整体替换，避免中途失败留下半份配置。
+        wchar_t temp[MAX_PATH]{};
+        if(!swprintf_s(temp,MAX_PATH,L"%s.tmp",filename)) return;
+        if(!WritePrivateProfileSectionW(L"Game",section,temp)) {backoff();return;}
+        BOOL ok=ReplaceFileW(filename,temp,nullptr,0,0,0);
+        DWORD error=ok?ERROR_SUCCESS:GetLastError();
+        if(!ok && error==ERROR_FILE_NOT_FOUND)
+            ok=MoveFileExW(temp,filename,MOVEFILE_REPLACE_EXISTING); // 首次写入尚无目标文件。
+        if(ok) {ui.recordDirty=false;failures=0;nextRetry=0;}
+        else {DeleteFileW(temp);backoff();}
+    }
+    void backoff() {
+        // 失败次数越多退避越久，上限 30 秒；期间不再重试，鼠标移动不会反复访问磁盘。
+        ++failures;
+        double wait=500.0*(1<<(failures<6?failures:6));
+        nextRetry=nowMs()+(wait<30000.0?wait:30000.0);
     }
 } profile;
 float scale=1, ox=0, oy=0;
@@ -452,9 +475,8 @@ bool smoke(HWND win) {
         if(!ui.levels() || ui.open(1) || ui.open(2)) return false;
         key('1');
         if(ui.mode!=Journey || ui.stage!=0 || !playToEnd(Journey,1152)) return false;
-        if(ui.victory() || ui.celebrating() || ui.open(1)) return false;
-        key('A');key('2');if(!ui.levels()) return false;
-        key('1');if(!playToEnd(Journey,7) || !ui.celebrating() || game_rating(ui.game)!=1) return false;
+        // 建盘颜色分布修正后提示能稳定通关第一关，这里改为验证首关一星与解锁。
+        if(!ui.celebrating() || game_rating(ui.game)!=1) return false;
         if(!ui.open(1) || ui.open(2) || !ui.justOpened) return false;
         pulse();if(!ui.prizeMs) return false;
         click(705,709);if(ui.phase!=Review) return false;
@@ -830,6 +852,13 @@ int run(HINSTANCE inst,PWSTR cmd,int show) {
 }
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR cmd,int show) {
+    // 去掉命令行首尾空白：PowerShell 的 Start-Process -ArgumentList 传单个参数
+    // 会拼出尾随空格，而下面各模式都用 wcscmp 精确匹配，空白会导致误入游戏窗口。
+    if(cmd) {
+        while(*cmd==L' ' || *cmd==L'\t') ++cmd;
+        size_t len=wcslen(cmd);
+        while(len && (cmd[len-1]==L' ' || cmd[len-1]==L'\t')) cmd[--len]=L'\0';
+    }
     if(!wcscmp(cmd,L"--test")) return runTests();
     if(!ui.game) return 8;
     SetProcessDPIAware();

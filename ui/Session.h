@@ -273,18 +273,33 @@ struct Session {
             if(stars[stage]<rating) {stars[stage]=rating;recordDirty=true;}
         }
         const State& s=state();
-        int created=0,activated=0;
+        int activated=0,bornMask=0,keptMask=0;
         for(int i=0;i<game_frame_count(game);++i) {
             const Frame* f=game_frame(game,i);
             activated+=f->triggers;
             for(int r=0;r<N;++r) for(int c=0;c<N;++c)
-                if(f->born.cell[r][c]>created) created=f->born.cell[r][c];
+                if(f->born.cell[r][c]) bornMask|=1<<f->born.cell[r][c];
         }
-        if(created) {
-            bool kept=false;
-            for(int r=0;r<N;++r) for(int c=0;c<N;++c) if(s.crystal.cell[r][c]==created) kept=true;
+        // 从终局反向追踪每颗水晶的来源，只有本次合成且活到终局的才算成功，
+        // 棋盘上原有的同类型水晶不会被误认成新合成。
+        for(int r=0;r<N;++r) for(int c=0;c<N;++c) {
+            if(s.crystal.cell[r][c]==CR_NONE) continue;
+            int rr=r;
+            for(int i=game_frame_count(game)-1;i>=0;--i) {
+                const Frame* f=game_frame(game,i);
+                int prev=rr-f->distance.cell[rr][c];
+                if(prev<0) break;
+                if(f->marked.cell[prev][c]) { keptMask|=1<<f->born.cell[prev][c]; break; }
+                rr=prev;
+            }
+        }
+        int kind=CR_NONE;
+        for(int k=CR_PRISM;k>=CR_ROW;--k) if(keptMask&(1<<k)) {kind=k;break;}
+        bool kept=kind!=CR_NONE;
+        if(!kept) for(int k=CR_PRISM;k>=CR_ROW;--k) if(bornMask&(1<<k)) {kind=k;break;}
+        if(kind) {
             tell(kept?L"合成%s！与相邻宝石交换即可释放    +%d 分":L"合成的%s已参与连锁    +%d 分",
-                 crystalName(created),s.lastGain);
+                 crystalName(kind),s.lastGain);
             return;
         }
         if(activated) {

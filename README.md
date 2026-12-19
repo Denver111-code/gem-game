@@ -91,7 +91,7 @@
 | ui/Main.cpp、ui/Session.h | C++17 | 窗口、输入、声音、动画阶段和回放控制 |
 | ui/Buffer.h | C++17 | 复用 DIB 和缩放纹理，局部更新棋盘、计分和状态提示 |
 | ui/View.cpp、ui/Art.cpp | C++17 | GDI+ 绘制、宝石切面和操作区 |
-| tests/Tests.c | C17 | 不依赖窗口的 30 组逻辑与数据结构测试 |
+| tests/Tests.c | C17 | 不依赖窗口的 32 组逻辑与数据结构测试 |
 
 GemCore.vcxproj 使用 /TC /std:c17 生成 GemCore.lib。GemLab.vcxproj 以 /TP /std:c++17 编译用户界面，并引用该库。Tests.c 单独指定为 C。C++ 只拥有 Game* 句柄，不直接改动棋局，也不分配或释放回放数组。程序退出时 Session 调用 game_destroy。Game.c、Crystals.c 和 Structures.c 均不依赖 Windows 或 C++ 头文件。
 
@@ -113,19 +113,21 @@ gcc -std=c17 -Wall -Wextra -Werror -pedantic -DGEM_TEST_MAIN core/Game.c core/Cr
 ./CoreTests.exe
 ```
 
-成功时进程退出码为 0，当前目录下的 tests.txt 最后一行应是 30/30 PASS。
+成功时进程退出码为 0，当前目录下的 tests.txt 最后一行应是 32/32 PASS。
 
 ## 复测
 在解压后的根目录打开 PowerShell。下列命令会在当前工作目录覆盖同名日志或截图。
 ```powershell
 foreach ($option in '--test','--smoke','--verify','--bench','--capture') {
+    # 用 Start-Process -Wait 等待这个窗口程序结束并取真实退出码。
+    # -ArgumentList 传单个参数时会带出尾随空格，程序已在入口忽略参数首尾空白。
     $process = Start-Process -FilePath .\宝石消消乐.exe -ArgumentList $option -Wait -PassThru
     Write-Output "$option $($process.ExitCode)"
 }
 Get-Content .\tests.txt -Encoding UTF8
 ```
 退出码 0 表示成功。测试模式独立于个人设置。
-- --test 输出 tests.txt，检查 30 组逻辑，含顺序解锁、旧星级兼容、500 局基础三消、100 局水晶挑战和 400 局关卡及每日模拟。
+- --test 输出 tests.txt，检查 32 组逻辑，含顺序解锁、旧星级兼容、500 局基础三消、100 局水晶挑战和 400 局关卡及每日模拟，另含星爆命中水晶的回充与建盘颜色分布两组回归。
 - --smoke 在隐藏窗口中测试系统定时器、背景动效、顺序解锁、通关页面、存档读写、积分面板、示例和回放，以及鼠标、键盘、窗口缩放、切换模式、倍速、水晶合成、星爆和撤销。
 - --verify 输出 frames.txt，在三种尺寸下逐帧对比增量绘制与完全刷新后的像素。
 - --bench 输出 bench.txt，预热后按固定的两轮连消时间轴离屏合成 90 帧，并分别测量 60 帧首页动画和 60 帧棋盘待机效果。统计单位为毫秒，结果受硬件与系统负载影响。该数据不能直接换算为屏幕帧率。
