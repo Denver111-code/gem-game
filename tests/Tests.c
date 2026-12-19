@@ -420,6 +420,27 @@ int runTests(void) {
     CHECK(game_status(g)==GEM_WON && game_rating(g)==0);
     PASS("关卡达标才有星级，三星、二星与最后一步通关边界，经典不评级");
 
+    int ratings[3]={0,0,0};
+    CHECK(!game_stage_open(-1,ratings) && !game_stage_open(3,ratings));
+    CHECK(game_stage_open(0,ratings) && !game_stage_open(1,ratings) && !game_stage_open(2,ratings));
+    game_start(g,GEM_STARS,1);
+    g->state.score=9000;g->state.left=0;g->state.progress=g->state.goal-1;
+    ratings[0]=game_rating(g);
+    CHECK(game_status(g)==GEM_LOST && !game_stage_open(1,ratings));
+    ++g->state.progress;
+    ratings[0]=game_rating(g);
+    CHECK(ratings[0]==1 && game_stage_open(1,ratings) && !game_stage_open(2,ratings));
+    ratings[1]=1;
+    CHECK(game_stage_open(2,ratings));
+    PASS("按序解锁，分数再高也不能替代收集目标，最后一步达标也能开下一关");
+    ratings[0]=0;ratings[1]=3;ratings[2]=3;
+    CHECK(!game_stage_open(1,ratings) && !game_stage_open(2,ratings));
+    ratings[0]=4;
+    CHECK(!game_stage_open(1,ratings) && !game_stage_open(2,ratings));
+    ratings[0]=3;
+    CHECK(game_stage_open(2,ratings) && !game_stage_open(3,ratings));
+    PASS("保留旧星级，跳关旧记录和非法星级不能绕过前置关卡");
+
     fprintf(log,"%d/%d PASS\n",id-1,id-1);
     result=0;
 cleanup:

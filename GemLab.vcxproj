@@ -49,6 +49,7 @@
     <ClInclude Include="ui\Session.h" />
     <ResourceCompile Include="Assets.rc" />
     <Image Include="Valley.png" />
+    <Image Include="Dawn.png" />
     <Image Include="GemLab.ico" />
   </ItemGroup>
   <ItemGroup>

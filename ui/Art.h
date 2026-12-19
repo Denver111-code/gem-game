@@ -52,7 +52,8 @@ struct Painter {
 };
 // 背景和五颗切面宝石只加载、绘制一次。每帧复用透明纹理。
 struct Art {
-    IStream* stream=nullptr;
+    IStream *stream=nullptr,*nightStream=nullptr;
+    Bitmap* evening=nullptr;
     Bitmap* scene=nullptr;
     Bitmap* jewels[6]{};
     Art();
@@ -60,7 +61,7 @@ struct Art {
     Art(const Art&)=delete;
     Art& operator=(const Art&)=delete;
 };
-enum class Layer { All, Base, Hud, Stats, Marks, Motion };
+enum class Layer { All, Landscape, Weather, Base, Hud, Stats, Marks, Motion, Ambient };
 struct Sprites {
     Bitmap* tile[6]{};
     float zoom=1,left=0,top=0;

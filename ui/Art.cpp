@@ -64,12 +64,15 @@ static void cut(Bitmap& bmp,int kind) {
     else {p.star(-10,-14,4.7f,White);p.dot(-5,-17,1.3f,0xdfffffff);}
 }
 Art::Art() {
-    HRSRC res=FindResource(nullptr,MAKEINTRESOURCE(101),RT_RCDATA);
-    if(res) {
+    auto load=[](int id, IStream*& dataStream) -> Bitmap* {
+        HRSRC res=FindResource(nullptr,MAKEINTRESOURCE(id),RT_RCDATA);
+        if(!res) return nullptr;
         auto data=static_cast<const BYTE*>(LockResource(LoadResource(nullptr,res)));
-        stream=SHCreateMemStream(data,SizeofResource(nullptr,res));
-        if(stream) scene=Bitmap::FromStream(stream);
-    }
+        dataStream=SHCreateMemStream(data,SizeofResource(nullptr,res));
+        return dataStream?Bitmap::FromStream(dataStream):nullptr;
+    };
+    scene=load(102,stream);
+    evening=load(101,nightStream);
     for(int i=1;i<=5;++i) {
         jewels[i]=new Bitmap(180,180,PixelFormat32bppPARGB);
         cut(*jewels[i],i);
@@ -77,7 +80,8 @@ Art::Art() {
 }
 Art::~Art() {
     for(auto* j:jewels) delete j;
-    delete scene;
+    delete scene;delete evening;
+    if(nightStream) nightStream->Release();
     if(stream) stream->Release();
 }
 

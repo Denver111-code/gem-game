@@ -12,6 +12,7 @@ Session ui;
 Art* art=nullptr;
 Renderer* renderer=nullptr;
 double since=0,pausedAt=0,nextFrame=0;
+double lastAmbient=0;
 double nowMs() {
     static const double unit=[](){
         LARGE_INTEGER freq;
@@ -48,7 +49,11 @@ struct Profile {
         wcscat_s(dir,L"\\GemLab");
         if(!CreateDirectoryW(dir,nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return;
         swprintf_s(filename,L"%s\\settings.ini",dir);
+        readValues();
+    }
+    void readValues() const {
         ui.day=today();
+        ui.effects=!read(L"ReduceMotion",1);ui.night=read(L"Night",1)!=0;
         ui.speed=read(L"Speed",2);ui.sound=read(L"Sound",1)!=0;
         for(int i=0;i<5;++i) ui.best[i]=read(keys[i],99999999);
         for(int i=0;i<3;++i) ui.stars[i]=read(medals[i],3);
@@ -62,6 +67,7 @@ struct Profile {
         auto add=[&](const wchar_t* key,int value) {
             offset+=swprintf_s(section+offset,512-offset,L"%s=%d",key,value)+1;
         };
+        add(L"ReduceMotion",!ui.effects);add(L"Night",ui.night);
         add(L"Speed",ui.speed);add(L"Sound",ui.sound);
         add(L"Day",int(ui.day));
         for(int i=0;i<5;++i) add(keys[i],ui.best[i]);
@@ -113,13 +119,25 @@ void act(Action a) {
         if(ui.help) pausedAt=nowMs()-since;
         else {nextFrame=nowMs();since=nextFrame-pausedAt;}
     }
-    if (ok && a!=Help) chime(2);
+    if (ok && a!=Help && a!=Score) chime(2);
     if (a==Sound && !ui.sound) PlaySound(nullptr,nullptr,0);
 }
 void begin() {
     if(!ui.locked()) return;
     since=nowMs();nextFrame=since+1000.0/60;ui.hot=None;
     chime(ui.phase==Bounce?0:3);
+}
+void enterCard(int index) {
+    bool denied=ui.levels() && !ui.open(index);
+    ui.chooseCard(index,!ui.levels() && index==Daily?today():newSeed());
+    chime(denied?0:2);
+}
+void followGuide() {
+    Action target=ui.guideLink();
+    if(target==None) return;
+    act(Help);
+    if(target==Replay) act(Replay);
+    else ui.reset(target,newSeed());
 }
 void keyEvent(WPARAM k) {
     if(ui.menu!=NoMenu) {
@@ -130,11 +148,40 @@ void keyEvent(WPARAM k) {
         else if(k==VK_RETURN && ui.option>=0) ui.chooseMenu(ui.option,newSeed());
         return;
     }
-    if (ui.help) {if(k==VK_ESCAPE || k==VK_F1 || k==VK_RETURN) act(Help);return;}
+    if(ui.help) {
+        if(k==VK_ESCAPE || k==VK_RETURN || k==VK_F1 || (k==VK_F2 && ui.guide==ScoreGuide)) act(Help);
+        else if((k=='D' && ui.guideLink()==Cascade) || (k=='C' && ui.guideLink()==Lab) ||
+                (k=='R' && ui.guideLink()==Replay)) followGuide();
+        else if(k==VK_F2) ui.guide=ScoreGuide;
+        else if(k==VK_LEFT || k==VK_RIGHT || k==VK_TAB)
+            ui.guide=HelpPage((ui.guide+(k==VK_LEFT?2:1))%3);
+        else if(k>='1' && k<='3') ui.guide=HelpPage(k-'1');
+        ui.guideHover=-1;return;
+    }
+    if(k==VK_F2) {act(Score);return;}
     if(k==VK_F1) {act(Help);return;}
     if(k=='M') {act(Sound);return;}
+    if(k=='V') {act(Sparkles);return;}
+    if(k=='L') {act(Theme);return;}
+    if(k==VK_HOME) {act(Home);return;}
+    if(!ui.playing()) {
+        if(k>='1' && k<='3') enterCard(int(k-'1'));
+        else if(k==VK_LEFT || k==VK_RIGHT || k==VK_TAB) {
+            ui.keyboard=true;ui.hot=None;
+            ui.focusCard=(ui.focusCard+(k==VK_LEFT?2:1))%3;
+        } else if(k==VK_RETURN || k==VK_SPACE) enterCard(ui.focusCard);
+        else if(k==VK_ESCAPE && ui.levels()) act(Home);
+        else if(k=='N') act(Classic);
+        else if(k=='A') act(Journey);
+        else if(k=='Y') act(Daily);
+        else if(k=='F') act(Speed);
+        else if(k=='D' || k=='C' || k=='T') ui.reset(k=='D'?Cascade:k=='C'?Lab:Cross,newSeed());
+        return;
+    }
     if(ui.locked()) {if(k==VK_SPACE || k==VK_RETURN) ui.skip();return;}
     ui.hot=None;ui.down={};
+    if(ui.celebrating() && (k==VK_RETURN || k==VK_SPACE)) {act(Reset);return;}
+    if(ui.celebrating() && k==VK_ESCAPE) {act(ui.mode==Journey?Journey:Home);return;}
     if (ui.phase==Review) {
         if(k==VK_LEFT) act(Hint);
         if(k==VK_RIGHT) act(Undo);
@@ -153,7 +200,11 @@ void keyEvent(WPARAM k) {
     case 'H':act(Hint);break;
     case 'U':act(Undo);break;
     case 'R':act(Replay);break;
-    case VK_ESCAPE: ui.aiming=false;ui.selected={};ui.hint={};ui.keyboard=false;ui.tell(L"已取消选择");break;
+    case VK_ESCAPE:
+        if(ui.aiming || ui.selected.valid() || ui.hint || ui.down.valid()) {
+            ui.aiming=false;ui.selected={};ui.hint={};ui.keyboard=false;ui.tell(L"已取消选择");
+        } else act(Home);
+        break;
     case VK_SPACE:case VK_RETURN: ui.keyboard=true;ui.select(ui.cursor);begin();break;
     case VK_LEFT:case VK_RIGHT:case VK_UP:case VK_DOWN: {
         ui.keyboard=true;
@@ -183,7 +234,17 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
     }
     case WM_MOUSEMOVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP: {
         int x=int((GET_X_LPARAM(param)-ox)/scale),y=int((GET_Y_LPARAM(param)-oy)/scale);
-        Pos p=hitCell(x,y);Action a=hitButton(x,y);
+        if(ui.help) {
+            int item=guideItem(x,y,ui.guideLink()!=None);
+            SetCursor(LoadCursor(nullptr,item>=0?IDC_HAND:IDC_ARROW));
+            if(msg==WM_MOUSEMOVE && ui.guideHover!=item) ui.guideHover=item;
+            else if(msg==WM_LBUTTONDOWN && item>=0) {
+                if(item==4) followGuide();
+                else if(item==3) act(Help);
+                else ui.guide=HelpPage(item);
+            } else return 0;
+            break;
+        }
         if(ui.menu!=NoMenu) {
             int row=menuRow(x,y);
             bool open=row>=0;
@@ -196,8 +257,34 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
             else return 0;
             break;
         }
+        if(!ui.playing()) {
+            Action hit=hitPortal(x,y,ui.levels());
+            bool denied=ui.levels() && hit<=Daily && !ui.open(hit);
+            SetCursor(LoadCursor(nullptr,hit==None?IDC_ARROW:denied?IDC_NO:IDC_HAND));
+            if(msg==WM_MOUSEMOVE) {
+                if(ui.hot==hit && !ui.keyboard) return 0;
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);
+                ui.hot=hit;ui.keyboard=false;
+                if(hit>=Classic && hit<=Daily) ui.focusCard=hit;
+            } else if(msg==WM_LBUTTONDOWN && hit!=None) {
+                if(hit>=Classic && hit<=Daily) enterCard(hit);
+                else act(hit);
+            } else return 0;
+            break;
+        }
+        if(ui.celebrating()) {
+            Action hit=ui.prizeHit(x,y);
+            SetCursor(LoadCursor(nullptr,hit!=None && ui.enabled(hit)?IDC_HAND:IDC_ARROW));
+            if(msg==WM_MOUSEMOVE && ui.hot!=hit) {
+                TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);
+                ui.hot=hit;
+            } else if(msg==WM_LBUTTONDOWN && hit!=None && ui.enabled(hit)) act(hit);
+            else return 0;
+            break;
+        }
+        Pos p=hitCell(x,y);Action a=hitButton(x,y);
         if(a==Burst && !ui.power()) a=None;
-        bool hand=ui.help || (ui.locked() && p.valid()) || (a!=None && ui.enabled(a)) ||
+        bool hand=(ui.locked() && p.valid()) || (a!=None && ui.enabled(a)) ||
                    (ui.phase==Idle && !ui.over() && p.valid());
         SetCursor(LoadCursor(nullptr,hand?IDC_HAND:IDC_ARROW));
         if (msg==WM_MOUSEMOVE) {
@@ -215,12 +302,8 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
             }
         } else if (msg==WM_LBUTTONDOWN) {
             ui.keyboard=false;
-            if(ui.help) act(Help);
-            else if(ui.locked() && p.valid()) ui.skip();
-            else if(a!=None && ui.enabled(a)) {
-                if(a==Classic && ui.mode!=Classic) ui.reset(Classic,newSeed(),true);
-                else if(a!=Classic) act(a);
-            }
+            if(ui.locked() && p.valid()) ui.skip();
+            else if(a!=None && ui.enabled(a)) act(a);
             else if(ui.phase==Idle && p.valid() && !ui.over()) {
                 ui.down=p;ui.cursor=p;ui.hover=p;SetCapture(hwnd);
             }
@@ -231,21 +314,32 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
         } else {if(GetCapture()==hwnd) ReleaseCapture();return 0;}
         break;
     }
-    case WM_MOUSELEAVE:ui.hot=None;ui.hover={};ui.option=-1;if(ui.locked())return 0;break;
+    case WM_MOUSELEAVE:ui.hot=None;ui.hover={};ui.option=ui.guideHover=-1;if(ui.locked())return 0;break;
     case WM_CAPTURECHANGED:ui.down={};break;
     case WM_KEYDOWN:
-        if(ui.locked() && !ui.help && key!=VK_F1 && key!=VK_SPACE && key!=VK_RETURN && key!='M') return 0;
+        if(ui.locked() && !ui.help && key!='V' && key!='L' && key!=VK_F1 && key!=VK_F2 && key!=VK_HOME && key!=VK_SPACE && key!=VK_RETURN && key!='M') return 0;
         if ((param&(1L<<30)) && (key<VK_LEFT || key>VK_DOWN)) return 0;
+        if(GetCapture()==hwnd) ReleaseCapture();
         keyEvent(key);break;
     case WM_TIMER:
+        if(key==2) {
+            if(!ui.ambient() || !lastAmbient) return 0;
+            double now=nowMs(),delta=now-lastAmbient;
+            int elapsed=int(delta>120?120:delta);
+            lastAmbient=delta>120?now:lastAmbient+elapsed;
+            ui.advanceAmbient(elapsed);
+            InvalidateRect(hwnd,nullptr,FALSE);
+            return 0;
+        }
         if (ui.help || !ui.locked()) return 0;
         ui.tick(int((nowMs()-since)*(1.0+ui.speed*.5)));
+        if(ui.celebrating()) chime(8);
         if (ui.phase==Resolve && ui.round!=ui.announced) {
             ui.announced=ui.round;chime(4+ui.round%5);
         }
 
         break;
-    case WM_DESTROY:if(ui.locked()) ui.skip();profile.save();PostQuitMessage(0);return 0;
+    case WM_DESTROY:KillTimer(hwnd,2);if(ui.locked()) ui.skip();profile.save();PostQuitMessage(0);return 0;
     default:return DefWindowProc(hwnd,msg,key,param);
     }
     if(msg!=WM_TIMER) renderer->invalidate();
@@ -255,8 +349,36 @@ LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM key,LPARAM param) {
     return 0;
 }
 
+// 使用真实的交换和星爆推进指定的重现局，不写入玩家存档。
+bool playToEnd(Action mode,uint32_t seed) {
+    ui.reset(mode,seed);
+    if(ui.mode!=mode || !ui.playing()) return false;
+    for(int i=0;i<GEM_STEPS && !ui.over();++i) {
+        if(game_can_burst(ui.game)) {
+            ui.action(Burst,0);ui.burst({2,2});
+        } else {
+            Move m=ui.suggested();
+            if(!m) return false;
+            ui.play(m.a,m.b);
+        }
+        if(!ui.locked()) return false;
+        ui.skip();
+    }
+    return ui.over();
+}
 // 隐藏窗口回归测试与真实窗口走同一个消息处理函数。
 bool smoke(HWND win) {
+    // 走一次真实窗口定时器，确认后台时钟消息能改变可见像素。
+    Renderer before;
+    before.paint(nullptr,900,600,ui,*art,true);
+    lastAmbient=nowMs();
+    if(!SetTimer(win,2,30,nullptr)) return false;
+    MSG timerMsg{};
+    if(GetMessage(&timerMsg,win,WM_TIMER,WM_TIMER)<=0) return false;
+    DispatchMessage(&timerMsg);
+    KillTimer(win,2);lastAmbient=0;
+    renderer->paint(nullptr,900,600,ui,*art,true);
+    if(!ui.cycle || renderer->sameImage(before)) return false;
     auto key=[&](int k){ SendMessage(win,WM_KEYDOWN,k,0); };
     auto at=[&](int x,int y){return MAKELPARAM(int(x*scale+ox),int(y*scale+oy));};
     auto drag=[&](int x,int y,int u,int v) {
@@ -269,10 +391,48 @@ bool smoke(HWND win) {
     constexpr int widths[]={900,1200,1550};
     for(int width:widths) {
         SendMessage(win,WM_SIZE,SIZE_RESTORED,MAKELPARAM(width,800));
-        key('D');click(365,363);click(365,453);
+        if(ui.playing() || ui.levels()) return false;
+        for(int& star:ui.stars) star=0;
+        auto pulse=[&](){lastAmbient=nowMs()-48;SendMessage(win,WM_TIMER,2,0);};
+        float savedCycle=ui.cycle;
+        pulse();if(ui.cycle==savedCycle) return false;
+        click(1080,58);if(ui.effects || ui.ambient()) return false;
+        savedCycle=ui.cycle;pulse();if(ui.cycle!=savedCycle) return false;
+        key('V');if(!ui.ambient()) return false;
+        click(180,56);if(!ui.night) return false;
+        key('L');if(ui.night) return false;
+        click(810,686);if(!ui.help || ui.guide!=ScoreGuide) return false;
+        click(368,146);if(ui.guide!=PlayGuide) return false;
+        key(VK_RIGHT);if(ui.guide!=ScoreGuide) return false;
+        click(445,680);
+        if(ui.help || ui.mode!=Cascade || !ui.playing()) return false;
+        click(365,363);click(365,453);key(VK_SPACE);
+        if(ui.state().lastGain!=90) return false;
+        key(VK_F2);click(445,680);
+        if(ui.phase!=Review || ui.help) return false;
+        key(VK_RIGHT);if(ui.round!=1) return false;
+        key(VK_ESCAPE);key(VK_HOME);
+        key(VK_F1);key('C');if(ui.help || ui.mode!=Lab || !ui.playing()) return false;
+        key(VK_HOME);
+        click(275,400);if(!ui.playing() || ui.mode!=Classic) return false;
+        click(796,60);if(ui.effects || ui.ambient()) return false;
+        click(796,60);if(!ui.effects || !ui.ambient()) return false;
+        click(990,160);if(!ui.help || ui.guide!=ScoreGuide) return false;
+        key(VK_ESCAPE);
+        const Board original=ui.state().board;
+        click(174,61);
+        key('1');if(memcmp(&ui.state().board,&original,sizeof original)) return false;
+        click(174,61);
+        if(ui.playing()) return false;
+        click(600,426);if(!ui.levels()) return false;
+        key(VK_ESCAPE);if(ui.levels()) return false;
+        click(367,690);if(ui.menu!=Lessons) return false;
+        click(500,285);if(ui.mode!=Cascade || !ui.playing()) return false;
+        click(365,363);click(365,453);
         if(ui.phase!=Exchange || ui.state().score!=90) return false;
         key('U');if(!ui.locked() || ui.state().left!=19) return false;
-        key(VK_F1);if(!ui.help) return false;
+        key(VK_F1);if(!ui.help || ui.ambient()) return false;
+        key(VK_F2);if(!ui.help || ui.guide!=ScoreGuide) return false;
         key(VK_ESCAPE);finish();
         key('R');key(VK_RIGHT);
         if(ui.phase!=Review || ui.round!=1) return false;
@@ -286,10 +446,30 @@ bool smoke(HWND win) {
         finish();key('U');drag(185,183,275,183);
         if(ui.phase!=Bounce || ui.state().left!=20) return false;
         finish();key('N');key('H');if(!ui.hint || ui.mode!=Classic) return false;
-        click(900,164);click(592,490);
-        if(ui.mode!=Journey || ui.stage!=2 || ui.state().goal!=1550) return false;
-        key('A');key('2');
-        if(ui.stage!=1 || ui.state().goal!=8) return false;
+        click(183,61);click(600,396);click(954,455);
+        if(!ui.levels()) return false;
+        key('2');key(VK_RETURN);key('3');key(VK_SPACE);
+        if(!ui.levels() || ui.open(1) || ui.open(2)) return false;
+        key('1');
+        if(ui.mode!=Journey || ui.stage!=0 || !playToEnd(Journey,1152)) return false;
+        if(ui.victory() || ui.celebrating() || ui.open(1)) return false;
+        key('A');key('2');if(!ui.levels()) return false;
+        key('1');if(!playToEnd(Journey,7) || !ui.celebrating() || game_rating(ui.game)!=1) return false;
+        if(!ui.open(1) || ui.open(2) || !ui.justOpened) return false;
+        pulse();if(!ui.prizeMs) return false;
+        click(705,709);if(ui.phase!=Review) return false;
+        key(VK_ESCAPE);if(!ui.celebrating()) return false;
+        click(502,710);if(ui.over() || !ui.open(1)) return false;
+        if(!playToEnd(Journey,1) || ui.justOpened) return false;
+        click(704,596);
+        if(ui.stage!=1 || ui.state().goal!=8 || ui.over()) return false;
+        if(!playToEnd(Journey,1) || !ui.open(2) || !ui.justOpened) return false;
+        key(VK_RETURN);
+        if(ui.stage!=2 || ui.state().goal!=1550 || ui.over()) return false;
+        if(!playToEnd(Journey,1) || !ui.celebrating() || ui.nextStage() || ui.completed()!=3) return false;
+        click(420,590);if(!ui.levels()) return false;
+        click(954,455);if(ui.mode!=Journey || ui.stage!=2 || ui.state().goal!=1550) return false;
+        key('A');key('2');if(ui.stage!=1 || ui.state().goal!=8) return false;
         key('C');if(ui.mode!=Lab || ui.crystalAt({1,1})!=CR_ROW) return false;
         if(!ui.hint) return false;
         drag(185,453,275,453);
@@ -301,9 +481,9 @@ bool smoke(HWND win) {
         if(!ui.locked() || !(game_frame(ui.game,0)->effects&POWER_LINE)) return false;
         key(VK_SPACE);key('R');if(ui.phase!=Review) return false;
         key(VK_ESCAPE);key('U');if(ui.crystalAt({1,1})!=CR_ROW) return false;
-        click(900,164);
-        if(ui.menu!=Stages) return false;
-        click(596,291);
+        key(VK_HOME);key('2');
+        if(!ui.levels()) return false;
+        click(262,426);
         if(ui.mode!=Journey || !ui.power() || ui.stage!=0) return false;
         click(906,60); if(ui.speed!=(width==900?1:width==1200?2:0)) return false;
         key('Y');
@@ -324,12 +504,32 @@ bool smoke(HWND win) {
         if(ui.phase!=Resolve || ui.state().left!=left-1 || game_frame(ui.game,0)->count<11) return false;
         key(VK_RETURN);key('U');
         if(!game_can_burst(ui.game) || ui.state().left!=left) return false;
-        click(799,161); if(ui.mode!=Classic) return false;
-        click(1000,161);if(ui.state().left!=left) return false;
+        click(175,60);key('1');if(ui.mode!=Classic) return false;
+        key(VK_HOME);click(928,406);if(ui.mode!=Daily || ui.state().left!=left) return false;
         click(901,632);
         if(ui.state().left!=15 || memcmp(&opening,&ui.state().board,sizeof opening)) return false;
+        key(VK_ESCAPE);if(ui.playing()) return false;
+        key('2');key('2');
+        Move iceHint=ui.suggested();
+        drag(X+iceHint.a.c*S+45,Y+iceHint.a.r*S+45,X+iceHint.b.c*S+45,Y+iceHint.b.r*S+45);
+        if(!ui.locked()) return false;
+        key(VK_HOME);
+        if(ui.playing() || ui.locked()) return false;
+        int iceScore=ui.state().score;
+        key('2');key('2');
+        if(ui.state().score!=iceScore || !game_can_undo(ui.game)) return false;
+        key('U');key(VK_HOME);
     }
-    return true;
+    // 独立临时文件验证关卡解锁随设置保存，完全避开玩家的配置目录。
+    Profile test;
+    wchar_t dir[MAX_PATH]{};
+    DWORD n=GetTempPathW(MAX_PATH,dir);
+    if(!n || n>=MAX_PATH || !GetTempFileNameW(dir,L"GML",0,test.filename)) return false;
+    ui.recordDirty=true;test.save();
+    for(int& rating:ui.stars) rating=0;
+    test.readValues();
+    DeleteFileW(test.filename);
+    return !ui.recordDirty && ui.completed()==3 && ui.open(2);
 }
 bool capture() {
     CLSID png={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0x00,0x00,0xf8,0x1e,0xf3,0x2e}};
@@ -338,6 +538,15 @@ bool capture() {
         renderer->paint(nullptr,W,H,ui,*art,true);
         return renderer->save(name,png);
     };
+    ui.navigate(Page::Start);
+    if(!save(L"home.png")) return false;
+    act(Theme);if(!save(L"evening.png")) return false;act(Theme);
+    ui.hot=Journey;ui.cycle=.28f;
+    if(!save(L"hover.png")) return false;
+    ui.hot=None;ui.cycle=0;
+    act(Score);if(!save(L"rules.png")) return false;
+    ui.guide=KeyGuide;if(!save(L"keys.png")) return false;
+    act(Help);act(Journey);if(!save(L"levels.png")) return false;
     ui.reset(Lab,17);
     if(!save(L"lab.png")) return false;
     ui.down={4,4};ui.hover={4,3};
@@ -363,6 +572,7 @@ bool capture() {
     ui.tick(SwapMs+355);if(!save(L"fall.png")) return false;
     ui.tick(SwapMs+RoundMs+140);if(!save(L"second.png") || !detail(L"redBoard.png")) return false;
     ui.tick(4000);if(!save(L"end.png")) return false;
+    act(Score);if(!save(L"earned.png")) return false;act(Help);
     act(Replay);act(Undo);if(!save(L"review.png")) return false;
     act(Replay);act(Undo);ui.play({0,0},{0,1});ui.tick(900);
     if(!save(L"invalid.png")) return false;
@@ -374,18 +584,10 @@ bool capture() {
         Move m=ui.suggested();
         if(!m || game_play(ui.game,m.a,m.b)!=GEM_PLAYED)return false;
     }
-    ui.tell(L"挑战结束");
+    ui.finishMove();ui.prizeMs=1800;
     if(!save(L"finish.png")) return false;
-    ui.stage=0;ui.reset(Journey,16);
-    while(!ui.over()) {
-        if(game_can_burst(ui.game)) {
-            act(Burst);ui.burst({2,2});
-        } else {
-            Move m=ui.suggested();if(!m) return false;
-            ui.play(m.a,m.b);
-        }
-        ui.skip();
-    }
+    ui.stage=0;if(!playToEnd(Journey,1)) return false;
+    ui.prizeMs=1800;ui.cycle=.265f;
     if(!ui.victory() || !ui.stars[0] || !save(L"passed.png")) return false;
     act(Journey);
     if(!save(L"map.png")) return false;
@@ -401,6 +603,12 @@ bool capture() {
     if(!save(L"burst.png")) return false;
     ui.skip();ui.reset(Daily,today());
     if(!save(L"daily.png")) return false;
+    if(!playToEnd(Daily,today())) return false;
+    ui.prizeMs=1500;if(!save(L"complete.png")) return false;
+    ui.stage=1;if(!playToEnd(Journey,1)) return false;
+    ui.prizeMs=1700;if(!save(L"two.png")) return false;
+    act(Reset);if(!playToEnd(Journey,1)) return false;
+    ui.prizeMs=1500;act(Theme);if(!save(L"summit.png")) return false;act(Theme);
     ui.stage=0;ui.reset(Journey,42);
     return save(L"journey.png");
 }
@@ -423,6 +631,19 @@ int verifyFrames() {
             fclose(log);
             return false;
         };
+        ui.navigate(Page::Start);renderer->invalidate();
+        if(!check()) return 2;
+        for(int i=0;i<8;++i) {ui.cycle=i/8.f;if(!check()) return 2;}
+        ui.night=true;renderer->invalidate();if(!check()) return 2;
+        ui.night=false;renderer->invalidate();if(!check()) return 2;
+        ui.hot=Daily;renderer->invalidate();
+        if(!check()) return 2;
+        act(Score);renderer->invalidate();if(!check()) return 2;
+        act(Help);act(Journey);renderer->invalidate();if(!check()) return 2;
+        ui.chooseCard(0,11);renderer->invalidate();if(!check()) return 2;
+        for(int i=0;i<8;++i) {ui.cycle=i/8.f;if(!check()) return 2;}
+        ui.effects=false;renderer->invalidate();if(!check()) return 2;
+        ui.effects=true;renderer->invalidate();if(!check()) return 2;
         ui.reset(Cascade,10);renderer->invalidate();
         if(!check()) return 2;
         ui.play({2,2},{3,2});renderer->invalidate();
@@ -434,7 +655,14 @@ int verifyFrames() {
         ui.skip();ui.reset(Classic,17);renderer->invalidate();
         ui.play({3,0},{3,1});
         for(int t=0;t<=1100;t+=59) {ui.tick(t);if(!check()) return 2;if(!ui.locked()) break;}
-        ui.skip();ui.stage=1;ui.reset(Journey,6);renderer->invalidate();
+        ui.skip();ui.stage=0;if(!playToEnd(Journey,1)) return 3;
+        renderer->invalidate();
+        for(int i=0;i<12;++i) {ui.advanceAmbient(92);if(!check()) return 2;}
+        act(Sparkles);renderer->invalidate();if(!check()) return 2;
+        act(Sparkles);renderer->invalidate();if(!check()) return 2;
+        act(Replay);renderer->invalidate();if(!check()) return 2;
+        act(Replay);renderer->invalidate();if(!check()) return 2;
+        ui.stage=1;ui.reset(Journey,6);renderer->invalidate();
         if(!check()) return 2;
         Move m=ui.suggested();ui.play(m.a,m.b);renderer->invalidate();
         for(int t=0;t<=910;t+=71) {ui.tick(t);if(!check()) return 2;}
@@ -490,6 +718,22 @@ int benchmark(HINSTANCE inst) {
         }
         fprintf(out,"%dx%d samples=%d mean=%.3f ms median=%.3f ms p95=%.3f ms max=%.3f ms\n",
             w,h,samples,total/samples,timings[samples/2],timings[85],timings[samples-1]);
+        // 单独测量首页浮动装饰与棋盘待机闪光，排除首次建缓存的成本。
+        for(int page=0;page<2;++page) {
+            if(page==0) ui.navigate(Page::Start); else ui.reset(Classic,17);
+            renderer->invalidate();renderer->paint(dc,w,h,ui,*art,true);
+            double sum=0,peak=0;
+            for(int i=0;i<60;++i) {
+                ui.cycle=(i+1)/60.f;
+                QueryPerformanceCounter(&start);
+                renderer->paint(dc,w,h,ui,*art,true);
+                GdiFlush();
+                QueryPerformanceCounter(&finish);
+                double cost=1000.*double(finish.QuadPart-start.QuadPart)/double(freq.QuadPart);
+                sum+=cost;if(cost>peak) peak=cost;
+            }
+            fprintf(out,"  %s mean=%.3f ms max=%.3f ms\n",page?"board idle":"home loop",sum/60,peak);
+        }
         fflush(out);
         SelectObject(dc,prev);DeleteObject(image);DeleteDC(dc);
     }
@@ -501,7 +745,22 @@ int benchmark(HINSTANCE inst) {
 int run(HINSTANCE inst,PWSTR cmd,int show) {
     Art assets;art=&assets;
     Renderer cache;renderer=&cache;
-    if(!assets.scene || assets.scene->GetLastStatus()!=Ok) return 7;
+    if(!assets.scene || assets.scene->GetLastStatus()!=Ok || !assets.evening || assets.evening->GetLastStatus()!=Ok) return 7;
+    if(!wcscmp(cmd,L"--preview") || !wcscmp(cmd,L"--prize") || !wcscmp(cmd,L"--night")) {
+        // 按 20 帧/秒导出一个动画周期的原始 BGRA 帧，便于离线复测。
+        bool victory=!wcscmp(cmd,L"--prize");
+        ui.night=!wcscmp(cmd,L"--night");
+        ui.navigate(Page::Start);
+        if(victory && (!playToEnd(Journey,1) || !ui.celebrating())) return 2;
+        FILE* file=nullptr;
+        if(fopen_s(&file,victory?"prize.bgra":ui.night?"night.bgra":"home.bgra","wb") || !file) return 1;
+        for(int i=0;i<120;++i) {
+            ui.cycle=i/120.f;ui.prizeMs=i*50;
+            renderer->paint(nullptr,900,600,ui,*art,false);
+            if(!renderer->writeFrame(file)) {fclose(file);return 2;}
+        }
+        return fclose(file)?1:0;
+    }
     if(!wcscmp(cmd,L"--verify")) return verifyFrames();
     if(!wcscmp(cmd,L"--bench")) return benchmark(inst);
     if(!wcscmp(cmd,L"--capture")) return capture()?0:5;
@@ -518,7 +777,7 @@ int run(HINSTANCE inst,PWSTR cmd,int show) {
     AdjustWindowRect(&rc,WS_OVERLAPPEDWINDOW,FALSE);
     int bw=rc.right-rc.left,bh=rc.bottom-rc.top;
     if(wcscmp(cmd,L"--smoke")) profile.load();
-    act(Classic);
+    ui.navigate(Page::Start);
     HWND win=CreateWindow(wc.lpszClassName,L"宝石消消乐",WS_OVERLAPPEDWINDOW,area.left+(w-bw)/2,
         area.top+(h-bh)/2,bw,bh,nullptr,nullptr,inst,nullptr);
     if(!win) return 1;
@@ -527,11 +786,21 @@ int run(HINSTANCE inst,PWSTR cmd,int show) {
     }
     ShowWindow(win,show);
     MSG msg{};
-    // 空闲时阻塞等待输入。动画按高精度时钟推进，掉帧也不积压定时消息。
+    // 菜单和待机使用低频的普通窗口定时器。失焦、最小化、弹窗、操作动画中停用。
+    int interval=0;
+    // 交换、消除按独立的高精度时钟推进。
     constexpr double step=1000.0/60;
     HANDLE timer=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!timer) timer=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     for(;;) {
+        int desired=ui.ambient() && !IsIconic(win) && GetForegroundWindow()==win?
+            (ui.playing() && !ui.celebrating()?48:30):0;
+        if(desired!=interval) {
+            if(interval) KillTimer(win,2);
+            interval=desired;
+            lastAmbient=interval?nowMs():0;
+            if(interval) SetTimer(win,2,interval,nullptr);
+        }
         if(ui.locked() && !ui.help && !IsIconic(win)) {
             double remaining=nextFrame-nowMs();
             if(remaining<=0) {

@@ -48,6 +48,8 @@ PlayResult game_burst(Game* game, GemPos target);
 int game_preview(const Game* game, GemPos a, GemPos b, Grid* marked);
 int game_power_mode(const Game* game);
 int game_rating(const Game* game);
+/* 关卡从 0 开始。只有连续通关记录可以解锁后面的关卡。 */
+int game_stage_open(int stage, const int ratings[3]);
 int game_can_burst(const Game* game);
 int game_undo(Game* game);
 int game_can_undo(const Game* game);

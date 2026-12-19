@@ -232,6 +232,13 @@ GameStatus game_status(const Game* g) {
     return g->state.left ? GEM_RUNNING : GEM_LOST;
 }
 
+int game_stage_open(int stage, const int ratings[3]) {
+    if (!ratings || stage < 0 || stage >= 3) return 0;
+    for (int i = 0; i < stage; ++i)
+        if (ratings[i] < 1 || ratings[i] > 3) return 0;
+    return 1;
+}
+
 /* 三个关卡的评级按实际步数确定，未通关为 0 星。 */
 int game_rating(const Game* g) {
     if(game_status(g)!=GEM_WON) return 0;
