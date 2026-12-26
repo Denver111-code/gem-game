@@ -22,7 +22,7 @@ struct View : Painter {
             g.Restore(save);
             return;
         }
-        float r=45*k;
+        float r=S*.5f*k;
         g.DrawImage(art.jewels[kind],RectF(cx-r,cy-r,2*r,2*r));
     }
     void panel(float x,float y,float w,float h) {
@@ -323,22 +323,22 @@ struct View : Painter {
         float p=turn();
         for(int r=0;r<N;++r) for(int c=0;c<N;++c) {
             int id=r*N+c;
-            float x=X+45.f+c*S,y=Y+45.f+r*S;
+            float x=X+S/2.f+c*S,y=Y+S/2.f+r*S;
             bool power=ui.state().crystal.cell[r][c]!=0;
             float u=std::fmod(ui.cycle*2+((id*23)%37)/37.f,1.f);
             if(u<.14f || power) {
                 float a=power?(.55f+.45f*std::cos(p*3+id)):std::sin(u/.14f*Pi);
-                glint(x-12,y-17,11*a,p*3+id,White);
+                glint(x-S*.13f,y-S*.19f,11*a,p*3+id,White);
             }
             if(power) {
                 float phase=p*2+id;
-                star(x+36*std::cos(phase),y+36*std::sin(phase),6,White);
+                star(x+S*.40f*std::cos(phase),y+S*.40f*std::sin(phase),6,White);
             }
             Pos at{r,c};
             if(ui.selected==at || ui.hint.a==at || ui.hint.b==at) {
                 float a=.5f+.5f*std::sin(p*3);
-                box(x-40,y-40,80,80,14,0x00ffffff,0,alpha(White,.27f+.63f*a),2.4f);
-                glint(x+31,y-31,6+5*a,p*3);
+                box(x-S*.44f,y-S*.44f,S*.88f,S*.88f,14,0x00ffffff,0,alpha(White,.27f+.63f*a),2.4f);
+                glint(x+S*.34f,y-S*.34f,6+5*a,p*3);
             }
         }
         g.Restore(save);
@@ -401,7 +401,7 @@ struct View : Painter {
             label(key,x+17,y+16,32,32,17,tint,true,1,L"Segoe UI");
             label(levels?stageTitle(i):rect.text,x,y+158,w,49,30,tint,true,1);
             const wchar_t* intro[]={L"20 步内获得 1,000 分",L"收集金星、破冰、冲分",L"每天一副新棋盘，限 15 步"};
-            const wchar_t* goal[]={L"14 步内收集 12 颗金星",L"17 步内击碎 8 块冰层",L"18 步内获得 1,550 分"};
+            const wchar_t* goal[]={L"10 步内收集 22 颗金星",L"11 步内击碎 14 块冰层",L"14 步内获得 2,600 分"};
             label(levels?goal[i]:intro[i],x+5,y+209,w-10,36,18,0xff304874,false,1);
         }
         if(!hud()) return;
@@ -585,19 +585,19 @@ struct View : Painter {
         for(int r=0;r<N;++r) for(int c=0;c<N;++c) {
             int kind=f.crystalBefore.cell[r][c];
             if(!kind || !f.marked.cell[r][c]) continue;
-            float x=X+45.f+c*S,y=Y+45.f+r*S;
+            float x=X+S/2.f+c*S,y=Y+S/2.f+r*S;
             if(kind==CR_ROW || kind==CR_COL) {
-                float extent=560*ease(u*1.7f);
+                float extent=N*S*ease(u*1.7f);
                 float dx=kind==CR_ROW?extent:0,dy=kind==CR_COL?extent:0;
                 line(x-dx,y-dy,x+dx,y+dy,alpha(Aqua,fade*.45f),15);
                 line(x-dx,y-dy,x+dx,y+dy,alpha(White,fade),4);
             } else {
-                float rad=20+ease(u)*(kind==CR_BLAST?112:168);
+                float rad=20+ease(u)*(kind==CR_BLAST?N*S*.21f:N*S*.31f);
                 Pen pulse(alpha(kind==CR_BLAST?Gold:0xffedabff,fade),4);
                 g.DrawEllipse(&pulse,x-rad,y-rad,rad*2,rad*2);
                 if(kind==CR_PRISM && f.triggers<=4) {
                     for(int i=0;i<N;++i) for(int j=0;j<N;++j)
-                        if(f.marked.cell[i][j]) line(x,y,X+45.f+j*S,Y+45.f+i*S,alpha(0xffffc0ff,fade*.66f),2);
+                        if(f.marked.cell[i][j]) line(x,y,X+S/2.f+j*S,Y+S/2.f+i*S,alpha(0xffffc0ff,fade*.66f),2);
                 }
             }
         }
@@ -617,12 +617,16 @@ struct View : Painter {
         const Grid& ice=frame?(swap || t<.52f?frame->iceBefore:frame->iceAfter):ui.state().ice;
         Pos center=ui.keyboard?ui.cursor:ui.hover;
         const Grid& crystals=swap?ui.originCrystals:f?(t<.52f?f->crystalBefore:f->crystalAfter):ui.state().crystal;
-        Grid preview{};
-        if(ui.phase==Idle && !ui.aiming && !ui.over() && layer!=Layer::Base && layer!=Layer::Motion) {
-            Pos a=ui.down.valid()?ui.down:ui.selected;
-            Pos b=ui.down.valid()?ui.dragTarget(ui.hover):center;
-            if(gem_adjacent(a,b) && (ui.crystalAt(a) || ui.crystalAt(b)))
-                game_preview(ui.game,a,b,&preview);
+        Grid preview{}, burstPreview{};
+        if(ui.phase==Idle && !ui.over() && layer!=Layer::Base && layer!=Layer::Motion) {
+            if(!ui.aiming) {
+                Pos a=ui.down.valid()?ui.down:ui.selected;
+                Pos b=ui.down.valid()?ui.dragTarget(ui.hover):center;
+                if(gem_adjacent(a,b) && (ui.crystalAt(a) || ui.crystalAt(b)))
+                    game_preview(ui.game,a,b,&preview);
+            } else if(center.valid()) {
+                game_burst_preview(ui.game,center,&burstPreview);
+            }
         }
         const Grid& grid=swap?ui.origin:f?(t<.52f?f->before:f->after):ui.state().board.cells;
         if(!motion() || layer==Layer::All) for (int r=0;r<N;++r) for(int c=0;c<N;++c) {
@@ -631,7 +635,7 @@ struct View : Painter {
             bool hot=(ui.keyboard?ui.cursor==p:ui.hover==p) && ui.phase==Idle && !ui.over();
             bool marked=f && f->marked.cell[r][c] && t<.52f;
             bool frozen=ice.cell[r][c]!=0;
-            bool aim=preview.cell[r][c] || (ui.aiming && center.valid() && (center.r==r || center.c==c));
+            bool aim=preview.cell[r][c] || burstPreview.cell[r][c];
             if(layer==Layer::Base) hilite=hot=marked=frozen=aim=false;
             if(!base() && !(hilite || hot || marked || frozen || aim)) continue;
             DWORD stroke=marked?Gold:hilite?Aqua:hot?0xffe6faff:0x99a3deff;
@@ -641,14 +645,14 @@ struct View : Painter {
             if(aim || marked) {top=0xffffa244;bot=0xffb64e49;stroke=Gold;}
             if(marked && f && f->born.cell[r][c]) {top=0xffcf5dc4;bot=0xff6830a1;stroke=White;}
             if(hilite || hot) stroke=hot?White:Aqua;
-            box(x+3,y+4,84,84,16,0x75334882);
-            box(x+3,y+3,84,84,16,top,bot,stroke,(hilite||marked||aim||hot)?3.f:frozen?2:1);
-            line(x+19,y+5,x+71,y+5,0x45ffffff,1.5f);
+            box(x+3,y+4,S-6,S-6,16,0x75334882);
+            box(x+3,y+3,S-6,S-6,16,top,bot,stroke,(hilite||marked||aim||hot)?3.f:frozen?2:1);
+            line(x+S*.21f,y+5,x+S*.79f,y+5,0x45ffffff,1.5f);
             if(frozen) {
-                line(x+11,y+30,x+28,y+10,0xa3e6ffff,3);
-                line(x+58,y+80,x+77,y+59,0x90bcf8ff,3);
-                star(x+70,y+17,9,White);
-                star(x+17,y+70,6,White);
+                line(x+S*.12f,y+S*.33f,x+S*.31f,y+S*.11f,0xa3e6ffff,3);
+                line(x+S*.64f,y+S*.89f,x+S*.86f,y+S*.66f,0x90bcf8ff,3);
+                star(x+S*.78f,y+S*.19f,9,White);
+                star(x+S*.19f,y+S*.78f,6,White);
             }
         }
         // 把不动的宝石一次画入缓存，每帧只合成正在交换、消失或掉落的部分。
@@ -658,7 +662,7 @@ struct View : Painter {
         g.SetClip(Rect(X-1,Y-1,N*S+2,N*S+2));
         for (int r=0;r<N;++r) for(int c=0;c<N;++c) {
             Pos p{r,c};
-            float cx=X+S*c+45.f,cy=Y+S*r+45.f,k=1;
+            float cx=X+S*c+S/2.f,cy=Y+S*r+S/2.f,k=1;
             bool trading=swap && (ui.moving.a==p || ui.moving.b==p);
             bool moving=trading || (f && (t<.52f?f->marked.cell[r][c]:f->distance.cell[r][c]));
             if(cacheGems && moving!=motion()) continue;
@@ -682,11 +686,11 @@ struct View : Painter {
         if(!motion()) {g.Restore(clip);return;}
         if(resolving) flash(*f,t);
         if (resolving) for (int r=0;r<N;++r) for (int c=0;c<N;++c)
-            if (f->marked.cell[r][c]) particles(X+45.f+c*S,Y+45.f+r*S,(t-.35f)/.46f);
+            if (f->marked.cell[r][c]) particles(X+S/2.f+c*S,Y+S/2.f+r*S,(t-.35f)/.46f);
         if(resolving && t>.29f && t<.94f) {
             float sx=0,sy=0, u=(t-.29f)/.65f;
             for(int r=0;r<N;++r) for(int c=0;c<N;++c)
-                if(f->marked.cell[r][c]) {sx+=X+45.f+c*S;sy+=Y+45.f+r*S;}
+                if(f->marked.cell[r][c]) {sx+=X+S/2.f+c*S;sy+=Y+S/2.f+r*S;}
             sx/=f->count;sy=sy/f->count-20*ease(u);
             wchar_t points[24];swprintf_s(points,L"+%d",f->points);
             float a=clamp((1-u)*4)*clamp(u*6);
@@ -698,7 +702,7 @@ struct View : Painter {
         if(suggest && !ui.over()) {
             Pos a=suggest.a,b=suggest.b;
             auto saved=g.Save();
-            g.TranslateTransform(X+(a.c+b.c+1)*45.f,Y+(a.r+b.r+1)*45.f);
+            g.TranslateTransform(X+(a.c+b.c+1)*S/2.f,Y+(a.r+b.r+1)*S/2.f);
             if(a.c==b.c) g.RotateTransform(90);
             dot(0,0,15,0xff091939);dot(0,0,13,Aqua);
             line(-7,0,7,0,0xff112645,2.3f);
@@ -843,13 +847,13 @@ struct View : Painter {
             str=msg;color=Gold;
         } else if(ui.phase==Bounce) color=0xffffacbb;
         else if(ui.phase==Idle && ui.over()) str=L"按 U 撤销一步，按 R 查看回放，或点击右侧按钮继续";
-        else if(ui.aiming) {str=L"点选星爆中心，清除整行和整列，消耗 1 步。Esc 取消";color=Gold;}
+        else if(ui.aiming) {str=L"点选星爆中心，清除整行整列 15 格，消耗 1 步。Esc 取消";color=Gold;}
         else if(ui.hot==Sparkles) str=ui.effects?L"关闭装饰动效  V    ·    消除动画保持不变":L"开启动效  V    ·    宝石闪光与首页动画";
         else if(ui.hot==Speed) str=L"切换动画速度    F    ·    播放中按空格可直接结算";
         else if(ui.hot==Lesson) str=L"按 C 体验水晶，D 看连消，T 看交叉消除";
         else if(ui.hot==Home) str=L"返回首页，未完成的棋局会保留    Home";
         else if(ui.hot==Score) str=L"查看计分公式、连消示例和重复格子的计分方式    F2";
-        else if(ui.hot==Burst) str=ui.enabled(Burst)?L"按 B 瞄准，选择中心清除整行整列，消耗 1 步":L"每消除一颗宝石蓄能 1 点，集满 15 点可按 B 瞄准";
+        else if(ui.hot==Burst) str=ui.enabled(Burst)?L"按 B 瞄准，选择中心清除整行整列 15 格，消耗 1 步":L"每消除一颗宝石蓄能 1 点，集满 15 点可按 B 瞄准";
         else if(ui.focusedCrystal()) {
             const wchar_t* tip[]={L"",L"横向水晶    交换后清除落点所在的整行",L"纵向水晶    交换后清除落点所在的整列",
                 L"爆破水晶    交换后清除落点周围的九宫格",L"彩虹水晶    交换清除对方同色，双彩虹互换清全盘"};
@@ -929,7 +933,7 @@ struct View : Painter {
             const wchar_t* info[]={L"横向或纵向四连合成。与相邻宝石交换，清除一整行或一整列。",
                 L"同色 2×2 方块、L 形或 T 形合成。交换后清除落点周围九宫格。",
                 L"五连及以上合成。交换可清除对方同色，双彩虹互换清除全盘。",
-                L"闯关和每日模式中，蓄满 15 点后按 B，选定中心清除整行和整列。"};
+                L"闯关和每日模式中，蓄满 15 点后按 B，选定中心清除整行整列 15 格。"};
             for(int i=0;i<4;++i) {
                 float y=260.f+83*i;
                 if(i<3) {jewel(316,y+33,Blue,.68f);crystal(316,y+33,.68f,i==0?CR_ROW:i==1?CR_BLAST:CR_PRISM);}

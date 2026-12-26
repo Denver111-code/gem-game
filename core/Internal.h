@@ -11,6 +11,7 @@ struct Game {
     int rebuilt;
 };
 
+extern const Grid lab; /* 练习局与随机建盘的保底盘 */
 void grid_exchange(Grid* g, GemPos a, GemPos b);
 void board_drop(Board* board, Grid* distance);
 typedef struct {

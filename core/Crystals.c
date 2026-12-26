@@ -101,7 +101,8 @@ void plan_round(const State* s,GameMode mode,GemPos a,GemPos b,int burst,RoundPl
     int enhanced=has_crystals(mode);
     if(burst) {
         plan->effects=POWER_BURST;
-        for(int i=0;i<GEM_N;++i) {mark(plan,a.r,i);mark(plan,i,a.c);}
+        /* 十字星爆清除目标所在整行和整列，8×8 下直接命中 15 格。 */
+        for(int i=0;i<GEM_N;++i) { mark(plan,a.r,i); mark(plan,i,a.c); }
     } else {
         scan(&s->board.cells,&queue);
         while(dequeue(&queue,&p)) mark(plan,p.r,p.c);
@@ -139,6 +140,16 @@ int game_preview(const Game* game,GemPos a,GemPos b,Grid* marked) {
     RoundPlan plan;
     State next;
     trial(&game->state,game->mode,a,b,&plan,&next);
+    *marked=plan.marked;
+    return plan.count;
+}
+
+int game_burst_preview(const Game* game,GemPos target,Grid* marked) {
+    if(!marked) return 0;
+    memset(marked,0,sizeof *marked);
+    if(!game_can_burst(game) || !gem_valid(target)) return 0;
+    RoundPlan plan;
+    plan_round(&game->state,game->mode,target,target,1,&plan);
     *marked=plan.marked;
     return plan.count;
 }

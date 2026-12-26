@@ -2,23 +2,38 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 任务书第 5 页的棋盘和可复现的 T 形样例。 */
+/* 任务书第 5 页的棋盘和可复现的 T 形样例，扩展为 8×8 后前 6×6 保持不变。 */
 static const Grid sample = {{
-    {Red,Green,Yellow,Purple,Red,Green},
-    {Green,Yellow,Purple,Red,Green,Yellow},
-    {Yellow,Blue,Red,Blue,Green,Purple},
-    {Purple,Red,Blue,Green,Yellow,Red},
-    {Red,Green,Yellow,Purple,Red,Green},
-    {Green,Yellow,Purple,Red,Green,Yellow}
+    {Red,Green,Yellow,Purple,Red,Green,Purple,Red},
+    {Green,Yellow,Purple,Red,Green,Yellow,Yellow,Green},
+    {Yellow,Blue,Red,Blue,Green,Purple,Yellow,Green},
+    {Purple,Red,Blue,Green,Yellow,Red,Red,Yellow},
+    {Red,Green,Yellow,Purple,Red,Green,Blue,Yellow},
+    {Green,Yellow,Purple,Red,Green,Yellow,Red,Purple},
+    {Blue,Green,Blue,Green,Yellow,Purple,Yellow,Purple},
+    {Green,Purple,Red,Blue,Green,Purple,Green,Blue}
 }};
 static const Grid cross = {{
-    {2,4,1,3,4,1}, {4,2,4,4,2,5}, {1,4,3,4,1,1},
-    {2,5,4,5,3,5}, {2,2,4,4,1,2}, {5,1,2,1,4,2}
+    {2,4,1,3,4,1,4,1},
+    {4,2,4,4,2,5,3,2},
+    {1,4,3,4,1,1,3,2},
+    {2,5,4,5,3,5,1,3},
+    {2,2,4,4,1,2,5,3},
+    {5,1,2,1,4,2,1,4},
+    {5,2,5,2,3,4,3,4},
+    {2,4,1,5,2,4,2,5}
 }};
-/* 练习局的提示步固定为 (3,0)-(3,1)，棋盘也固定，避免建盘规则变化影响教学。 */
-static const Grid lab = {{
-    {1,2,3,1,5,2}, {4,5,5,4,5,3}, {4,3,4,1,1,2},
-    {2,4,2,5,5,4}, {4,1,3,4,4,5}, {4,3,3,2,4,3}
+/* 练习局的提示步固定为 (3,0)-(3,1)，棋盘也固定，避免建盘规则变化影响教学。
+   同时作为随机建盘 64 次失败后的保底盘：无初始匹配，且存在一步合成水晶。 */
+const Grid lab = {{
+    {1,2,3,1,5,2,3,3},
+    {4,5,5,4,5,3,3,1},
+    {4,3,4,1,1,2,1,5},
+    {2,4,2,5,5,4,5,3},
+    {4,1,3,4,4,5,2,1},
+    {4,3,3,2,4,3,3,5},
+    {1,2,1,4,3,5,5,3},
+    {5,3,5,2,4,2,3,1}
 }};
 
 int gem_valid(GemPos p) {
@@ -191,7 +206,7 @@ static void fresh_layout(State* s, GameMode mode) {
         plan_round(s,mode,noCell,noCell,0,&plan);
         if(!plan.count && crystal_hint(s,mode,NULL,1)) return;
     }
-    s->board.cells=sample;
+    s->board.cells=lab;
 }
 
 void game_start(Game* game, GameMode mode, uint32_t seed) {
@@ -203,14 +218,15 @@ void game_start(Game* game, GameMode mode, uint32_t seed) {
     game->rebuilt = 0;
     s->left = GEM_STEPS;
     s->goal = GEM_TARGET;
-    if (mode == GEM_STARS) { s->left = 14; s->goal = 12; }
+    if (mode == GEM_STARS) { s->left = 10; s->goal = 22; }
     if (mode == GEM_FROST) {
-        s->left = 17;
-        const GemPos frozen[] = {{0,1},{0,4},{2,0},{2,5},{3,2},{3,3},{5,1},{5,4}};
+        s->left = 11;
+        const GemPos frozen[] = {{0,1},{0,6},{1,3},{1,7},{2,1},{2,5},{3,3},
+                                 {3,6},{4,4},{5,0},{6,2},{6,7},{7,1},{7,4}};
         s->goal = (int)(sizeof frozen/sizeof frozen[0]);
         for (int i=0; i<s->goal; ++i) s->ice.cell[frozen[i].r][frozen[i].c]=1;
     }
-    if (mode == GEM_SUMMIT) { s->left = 18; s->goal = 1550; }
+    if (mode == GEM_SUMMIT) { s->left = 14; s->goal = 2600; }
     if (mode == GEM_DAILY)  { s->left = 15; s->goal = 0; }
     if (game_power_mode(game)) s->charge = 6;
     if (mode == GEM_CASCADE) {
@@ -223,9 +239,9 @@ void game_start(Game* game, GameMode mode, uint32_t seed) {
         s->board.seed = 17u;
         s->board.cells = lab;
         s->crystal.cell[1][1]=CR_ROW;
-        s->crystal.cell[1][4]=CR_COL;
-        s->crystal.cell[4][1]=CR_BLAST;
-        s->crystal.cell[4][4]=CR_PRISM;
+        s->crystal.cell[2][6]=CR_COL;
+        s->crystal.cell[6][2]=CR_BLAST;
+        s->crystal.cell[6][6]=CR_PRISM;
     } else {
         s->board.seed = seed ? seed : 1u;
         fresh_layout(s,mode);
@@ -251,9 +267,9 @@ int game_rating(const Game* g) {
     if(game_status(g)!=GEM_WON) return 0;
     int left=g->state.left;
     switch(g->mode) {
-    case GEM_STARS:  return 1+(left>=6)+(left>=9);
-    case GEM_FROST:  return 1+(left>=8)+(left>=12);
-    case GEM_SUMMIT: return 1+(left>=5)+(left>=9);
+    case GEM_STARS:  return 1+(left>=3)+(left>=5);
+    case GEM_FROST:  return 1+(left>=3)+(left>=5);
+    case GEM_SUMMIT: return 1+(left>=3)+(left>=6);
     default: return 0;
     }
 }
@@ -332,8 +348,8 @@ static PlayResult resolve(Game* g, GemPos a, GemPos b, int maxRounds, int burst)
                 if(g->mode==GEM_STARS && f.before.cell[r][c]==Yellow) ++next.progress;
                 if(next.ice.cell[r][c]) {next.ice.cell[r][c]=0; ++next.progress;}
             }
-            /* 主动星爆直接清出的 11 格不自充；同轮被命中的水晶连带清除的格子仍照常蓄能。 */
-            int gain = manual ? (f.count > 11 ? f.count - 11 : 0) : f.count;
+            /* 主动星爆直接清出的整行整列不自充；同轮被命中的水晶连带清除的格子仍照常蓄能。 */
+            int gain = manual ? (f.count > GEM_BURST_CELLS ? f.count - GEM_BURST_CELLS : 0) : f.count;
             next.charge = (manual ? 0 : next.charge) + gain;
             if(next.charge>GEM_CHARGE) next.charge=GEM_CHARGE;
         }

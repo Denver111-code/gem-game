@@ -410,6 +410,9 @@ bool smoke(HWND win) {
         SendMessage(win,WM_LBUTTONUP,0,at(u,v));
     };
     auto click=[&](int x,int y){drag(x,y,x,y);};
+    auto cellAt=[&](int r,int c){return std::pair<int,int>(X+c*S+S/2,Y+r*S+S/2);};
+    auto cellClick=[&](int r,int c){auto p=cellAt(r,c);click(p.first,p.second);};
+    auto cellDrag=[&](int r,int c,int u,int v){auto p=cellAt(r,c),q=cellAt(u,v);drag(p.first,p.second,q.first,q.second);};
     auto finish=[&](){since-=5000;SendMessage(win,WM_TIMER,1,0);};
     constexpr int widths[]={900,1200,1550};
     for(int width:widths) {
@@ -429,7 +432,7 @@ bool smoke(HWND win) {
         key(VK_RIGHT);if(ui.guide!=ScoreGuide) return false;
         click(445,680);
         if(ui.help || ui.mode!=Cascade || !ui.playing()) return false;
-        click(365,363);click(365,453);key(VK_SPACE);
+        cellClick(2,2);cellClick(3,2);key(VK_SPACE);
         if(ui.state().lastGain!=90) return false;
         key(VK_F2);click(445,680);
         if(ui.phase!=Review || ui.help) return false;
@@ -451,7 +454,7 @@ bool smoke(HWND win) {
         key(VK_ESCAPE);if(ui.levels()) return false;
         click(367,690);if(ui.menu!=Lessons) return false;
         click(500,285);if(ui.mode!=Cascade || !ui.playing()) return false;
-        click(365,363);click(365,453);
+        cellClick(2,2);cellClick(3,2);
         if(ui.phase!=Exchange || ui.state().score!=90) return false;
         key('U');if(!ui.locked() || ui.state().left!=19) return false;
         key(VK_F1);if(!ui.help || ui.ambient()) return false;
@@ -462,11 +465,11 @@ bool smoke(HWND win) {
         key(VK_LEFT);if(ui.round!=0) return false;
         key(VK_ESCAPE);click(900,515);
         if(ui.state().score!=0 || ui.state().left!=20) return false;
-        click(540,60);click(585,386);drag(365,273,365,363);
+        click(540,60);click(585,386);cellDrag(1,2,2,2);
         if(ui.state().score!=50 || ui.mode!=Cross) return false;
         finish();key('D');key(VK_SPACE);key(VK_DOWN);key(VK_SPACE);
         if(ui.phase!=Exchange || ui.state().score!=90) return false;
-        finish();key('U');drag(185,183,275,183);
+        finish();key('U');cellDrag(0,0,0,1);
         if(ui.phase!=Bounce || ui.state().left!=20) return false;
         finish();key('N');key('H');if(!ui.hint || ui.mode!=Classic) return false;
         click(183,61);click(600,396);click(954,455);
@@ -474,9 +477,9 @@ bool smoke(HWND win) {
         key('2');key(VK_RETURN);key('3');key(VK_SPACE);
         if(!ui.levels() || ui.open(1) || ui.open(2)) return false;
         key('1');
-        if(ui.mode!=Journey || ui.stage!=0 || !playToEnd(Journey,1152)) return false;
-        // 建盘颜色分布修正后提示能稳定通关第一关，这里改为验证首关一星与解锁。
-        if(!ui.celebrating() || game_rating(ui.game)!=1) return false;
+        if(ui.mode!=Journey || ui.stage!=0 || !playToEnd(Journey,118)) return false;
+        // 8×8 棋盘下提示能稳定通关第一关，这里验证首关至少一星与解锁。
+        if(!ui.celebrating() || game_rating(ui.game)<1) return false;
         if(!ui.open(1) || ui.open(2) || !ui.justOpened) return false;
         pulse();if(!ui.prizeMs) return false;
         click(705,709);if(ui.phase!=Review) return false;
@@ -484,22 +487,22 @@ bool smoke(HWND win) {
         click(502,710);if(ui.over() || !ui.open(1)) return false;
         if(!playToEnd(Journey,1) || ui.justOpened) return false;
         click(704,596);
-        if(ui.stage!=1 || ui.state().goal!=8 || ui.over()) return false;
-        if(!playToEnd(Journey,1) || !ui.open(2) || !ui.justOpened) return false;
+        if(ui.stage!=1 || ui.state().goal!=14 || ui.over()) return false;
+        if(!playToEnd(Journey,2) || !ui.open(2) || !ui.justOpened) return false;
         key(VK_RETURN);
-        if(ui.stage!=2 || ui.state().goal!=1550 || ui.over()) return false;
+        if(ui.stage!=2 || ui.state().goal!=2600 || ui.over()) return false;
         if(!playToEnd(Journey,1) || !ui.celebrating() || ui.nextStage() || ui.completed()!=3) return false;
         click(420,590);if(!ui.levels()) return false;
-        click(954,455);if(ui.mode!=Journey || ui.stage!=2 || ui.state().goal!=1550) return false;
-        key('A');key('2');if(ui.stage!=1 || ui.state().goal!=8) return false;
+        click(954,455);if(ui.mode!=Journey || ui.stage!=2 || ui.state().goal!=2600) return false;
+        key('A');key('2');if(ui.stage!=1 || ui.state().goal!=14) return false;
         key('C');if(ui.mode!=Lab || ui.crystalAt({1,1})!=CR_ROW) return false;
         if(!ui.hint) return false;
-        drag(185,453,275,453);
+        cellDrag(3,0,3,1);
         if(!ui.locked() || game_frame(ui.game,0)->born.cell[3][0]!=CR_PRISM) return false;
         key(VK_SPACE);
         if(ui.crystalAt({5,0})!=CR_PRISM) return false;
         key('U');
-        drag(275,273,275,363);
+        cellDrag(1,1,2,1);
         if(!ui.locked() || !(game_frame(ui.game,0)->effects&POWER_LINE)) return false;
         key(VK_SPACE);key('R');if(ui.phase!=Review) return false;
         key(VK_ESCAPE);key('U');if(ui.crystalAt({1,1})!=CR_ROW) return false;
@@ -514,7 +517,7 @@ bool smoke(HWND win) {
         for(int j=0;j<3 && !game_can_burst(ui.game);++j) {
             Move m=ui.suggested();
             if(!m) return false;
-            drag(X+m.a.c*S+45,Y+m.a.r*S+45,X+m.b.c*S+45,Y+m.b.r*S+45);
+            cellDrag(m.a.r,m.a.c,m.b.r,m.b.c);
             if(!ui.locked()) return false;
             key(VK_SPACE);
         }
@@ -522,8 +525,8 @@ bool smoke(HWND win) {
         int left=ui.state().left;
         click(910,446); if(!ui.aiming) return false;
         key(VK_ESCAPE);if(ui.aiming) return false;
-        key('B');click(365,363);
-        if(ui.phase!=Resolve || ui.state().left!=left-1 || game_frame(ui.game,0)->count<11) return false;
+        key('B');cellClick(3,3);
+        if(ui.phase!=Resolve || ui.state().left!=left-1 || game_frame(ui.game,0)->count<GEM_BURST_CELLS) return false;
         key(VK_RETURN);key('U');
         if(!game_can_burst(ui.game) || ui.state().left!=left) return false;
         click(175,60);key('1');if(ui.mode!=Classic) return false;
@@ -533,7 +536,7 @@ bool smoke(HWND win) {
         key(VK_ESCAPE);if(ui.playing()) return false;
         key('2');key('2');
         Move iceHint=ui.suggested();
-        drag(X+iceHint.a.c*S+45,Y+iceHint.a.r*S+45,X+iceHint.b.c*S+45,Y+iceHint.b.r*S+45);
+        cellDrag(iceHint.a.r,iceHint.a.c,iceHint.b.r,iceHint.b.c);
         if(!ui.locked()) return false;
         key(VK_HOME);
         if(ui.playing() || ui.locked()) return false;
@@ -689,6 +692,10 @@ int verifyFrames() {
         Move m=ui.suggested();ui.play(m.a,m.b);renderer->invalidate();
         for(int t=0;t<=910;t+=71) {ui.tick(t);if(!check()) return 2;}
         ui.skip();
+        for(int k=0;k<8 && !game_can_burst(ui.game);++k) {
+            Move step=ui.suggested();if(!step) break;
+            ui.play(step.a,step.b);ui.skip();
+        }
         if(!game_can_burst(ui.game)) {fclose(log);return 3;}
         act(Burst);renderer->invalidate();
         if(!check()) return 2;

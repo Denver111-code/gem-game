@@ -1,7 +1,7 @@
 #include "Structures.h"
 #include <stdlib.h>
 
-/* 用元素数区分满和空，因此 36 个位置全部可用。 */
+/* 用元素数区分满和空，因此 64 个位置全部可用。 */
 int queue_init(RingQueue* q, int capacity) {
     if (capacity < 1 || capacity > GEM_CELLS) return 0;
     q->head = q->count = 0;

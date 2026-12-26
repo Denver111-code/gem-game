@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-enum { GEM_N = 6, GEM_STEPS = 20, GEM_TARGET = 1000, GEM_LIMIT = 64 };
+enum { GEM_N = 8, GEM_BURST_CELLS = 2*GEM_N-1, GEM_STEPS = 20, GEM_TARGET = 1000, GEM_LIMIT = 64 };
 typedef enum { Empty, Red, Green, Yellow, Purple, Blue } Stone;
 typedef enum { GEM_CLASSIC, GEM_CASCADE, GEM_CROSS, GEM_STARS, GEM_FROST, GEM_SUMMIT, GEM_DAILY, GEM_CRYSTAL, GEM_LAB } GameMode;
 typedef enum { GEM_PLAYED, GEM_NO_MATCH, GEM_INVALID, GEM_NO_MEMORY } PlayResult;
@@ -46,6 +46,8 @@ PlayResult game_play(Game* game, GemPos a, GemPos b);
 PlayResult game_burst(Game* game, GemPos target);
 /* 只读预览。返回直接命中的格数，排除后续随机补落。 */
 int game_preview(const Game* game, GemPos a, GemPos b, Grid* marked);
+/* 星爆只读预览，复用核心第一轮范围计算，含命中水晶的连锁扩展。 */
+int game_burst_preview(const Game* game, GemPos target, Grid* marked);
 int game_power_mode(const Game* game);
 int game_rating(const Game* game);
 /* 关卡从 0 开始。只有连续通关记录可以解锁后面的关卡。 */

@@ -18,7 +18,7 @@ struct Move {
 };
 
 // UI 坐标采用 1200×800 逻辑画布，鼠标命中和绘制共用同一套尺寸。
-constexpr int W=1200, H=800, X=140, Y=138, S=90;
+constexpr int W=1200, H=800, X=140, Y=138, S=67;
 enum Action { Classic, Journey, Daily, Hint, Undo, Replay, Reset, Sound, Help,
               Lesson, Speed, Burst, Cascade, Cross, Lab, Home, Score, Sparkles, Theme, None };
 struct Button {
@@ -245,9 +245,9 @@ struct Session {
             hint=suggested();
             tell(m==Cascade?L"交换亮框内的两颗宝石，观察连续两轮消除":L"将紫宝石向下移动一格，看看交点会计几次分");
         } else if(m==Journey) {
-            if(stage==0) tell(L"消除 12 颗金星，四连可合成直线水晶");
-            if(stage==1) tell(L"消除冰格上的宝石，击碎全部 8 块冰层");
-            if(stage==2) tell(L"在 18 步内拿到 1,550 分，多用水晶连锁");
+            if(stage==0) tell(L"10 步内消除 22 颗金星，四连可合成直线水晶");
+            if(stage==1) tell(L"消除冰格上的宝石，击碎全部 14 块冰层");
+            if(stage==2) tell(L"在 14 步内拿到 2,600 分，多用水晶连锁");
         } else if(m==Daily) tell(L"每天同一副棋盘，15 步挑战最高分，重试布局不变");
         else tell(L"按 H 查看合成机会，四连、五连或 2×2 方块可合成水晶");
     }
@@ -345,7 +345,7 @@ struct Session {
         down=selected={};hint={};
         if(a==Burst) {
             aiming=!aiming;
-            tell(aiming?L"选择十字中心，清空所在行和列，消耗 1 步。Esc 取消":L"已取消星爆瞄准");
+            tell(aiming?L"选择十字中心，清除整行整列 15 格，消耗 1 步。Esc 取消":L"已取消星爆瞄准");
             return;
         }
         aiming=false;

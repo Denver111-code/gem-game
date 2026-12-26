@@ -77,24 +77,24 @@ int runTests(void) {
             ++count;
         }
     }
-    CHECK(count==60 && game_play(g,pos(0,0),pos(-1,0))==GEM_INVALID);
-    CHECK(game_play(g,pos(5,5),pos(5,6))==GEM_INVALID);
+    CHECK(count==2*GEM_N*(GEM_N-1) && game_play(g,pos(0,0),pos(-1,0))==GEM_INVALID);
+    CHECK(game_play(g,pos(GEM_N-1,GEM_N-1),pos(GEM_N-1,GEM_N))==GEM_INVALID);
     CHECK(game_play(g,pos(0,0),pos(1,1))==GEM_INVALID && game_play(g,pos(0,0),pos(0,0))==GEM_INVALID);
-    PASS("全部 60 对相邻格覆盖四边，拒绝越界、对角、同格");
+    PASS("全部相邻格覆盖四边，拒绝越界、对角、同格");
 
     memset(&b,0,sizeof b);
     b.seed=1;
-    b.cells.cell[0][0]=Blue; b.cells.cell[2][0]=Red; b.cells.cell[5][0]=Yellow;
+    b.cells.cell[0][0]=Blue; b.cells.cell[2][0]=Red; b.cells.cell[GEM_N-1][0]=Yellow;
     Grid dist;
     board_drop(&b,&dist);
-    CHECK(b.cells.cell[3][0]==Blue && b.cells.cell[4][0]==Red && b.cells.cell[5][0]==Yellow);
-    CHECK(dist.cell[3][0]==3 && dist.cell[4][0]==2 && dist.cell[5][0]==0);
-    PASS("有空洞列保持蓝红黄顺序，分别下落 3、2、0 格");
+    CHECK(b.cells.cell[GEM_N-3][0]==Blue && b.cells.cell[GEM_N-2][0]==Red && b.cells.cell[GEM_N-1][0]==Yellow);
+    CHECK(dist.cell[GEM_N-3][0]==GEM_N-3 && dist.cell[GEM_N-2][0]==GEM_N-4 && dist.cell[GEM_N-1][0]==0);
+    PASS("有空洞列保持蓝红黄顺序，分别下落 5、4、0 格");
     Grid row={0};
     for(int c=0;c<GEM_N;++c) row.cell[0][c]=Green;
     scan(&row,&q);
-    CHECK(q.count==6);
-    PASS("整行六连，忽略空格");
+    CHECK(q.count==GEM_N);
+    PASS("整行八连，忽略空格");
 
     DEMO();
     g->state.left=1;
@@ -127,7 +127,7 @@ int runTests(void) {
             ++moves;
         }
     }
-    CHECK(moves==7893 && maxDepth==9 && rebuilds==2);
+    CHECK(moves==7674 && maxDepth==8 && rebuilds==0);
     PASS("种子 1 至 500，逐轮核对得分，检查步数、满盘、合法交换和残余匹配");
     fprintf(log,"games=500 moves=%d maxDepth=%d rebuilds=%d\n",moves,maxDepth,rebuilds);
 
@@ -142,7 +142,7 @@ int runTests(void) {
     for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) solid.cell[r][c]=Blue;
     scan(&solid,&q);
     CHECK(q.count==GEM_CELLS);
-    PASS("循环队列空、满、回绕和先进先出，全蓝棋盘恰好入队 36 次");
+    PASS("循环队列空、满、回绕和先进先出，全蓝棋盘恰好入队 64 次");
 
     ArrayStack stack={0};
     State item={0};
@@ -251,7 +251,7 @@ int runTests(void) {
     one=game_frame(g,0);
     CHECK(one && one->triggers==3 && one->effects==(POWER_AREA|POWER_LINE));
     CHECK(!memcmp(&one->marked,&preview,sizeof preview));
-    CHECK(one->count==17 && one->points==170 && g->state.left==19);
+    CHECK(one->count==21 && one->points==210 && g->state.left==19);
     after=g->state;
     CHECK(game_undo(g) && same(&g->state,&saved));
     CHECK(game_play(g,pos(2,1),pos(3,1))==GEM_PLAYED && same(&g->state,&after));
@@ -263,14 +263,14 @@ int runTests(void) {
     CHECK(game_play(g,pos(0,0),pos(0,1))==GEM_PLAYED);
     one=game_frame(g,0);
     CHECK(one->effects==POWER_COLOR && one->triggers==1);
-    for(int r=0;r<6;++r) for(int c=0;c<6;++c)
+    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c)
         CHECK(one->marked.cell[r][c]==((r==0 && c==1) || one->before.cell[r][c]==Green));
     CHECK(game_undo(g));
     g->state.crystal.cell[0][1]=CR_PRISM;
     CHECK(game_play(g,pos(0,0),pos(0,1))==GEM_PLAYED);
     one=game_frame(g,0);
-    CHECK(one->count==36 && one->effects==POWER_ALL && one->triggers==2);
-    CHECK(one->points==360 && g->state.left==14);
+    CHECK(one->count==GEM_CELLS && one->effects==POWER_ALL && one->triggers==2);
+    CHECK(one->points==GEM_CELLS*10 && g->state.left==14);
     PASS("彩虹交换选择指定颜色，双彩虹清全盘，每格只计分一次");
 
     game_start(g,GEM_CRYSTAL,14);
@@ -278,11 +278,11 @@ int runTests(void) {
     g->state.crystal.cell[0][1]=CR_BLAST;
     CHECK(game_play(g,pos(0,1),pos(0,0))==GEM_PLAYED);
     CHECK(game_frame(g,0)->count==4 && game_frame(g,0)->triggers==1);
-    for(int r=0;r<6;++r) for(int c=0;c<6;++c) trial.crystal.cell[r][c]=CR_BLAST;
+    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) trial.crystal.cell[r][c]=CR_BLAST;
     trial.board.cells=dead;
     plan_round(&trial,GEM_SUMMIT,pos(1,1),pos(1,1),1,&plan);
-    CHECK(plan.count==36 && plan.triggers==36 && plan.effects==(POWER_AREA|POWER_BURST));
-    PASS("角落爆破自动裁切，星爆连锁触发 36 颗水晶无溢出、无重复");
+    CHECK(plan.count==GEM_CELLS && plan.triggers==GEM_CELLS && plan.effects==(POWER_AREA|POWER_BURST));
+    PASS("角落爆破自动裁切，星爆连锁触发 64 颗水晶无溢出、无重复");
 
     for(int seed=1;seed<=100;++seed) {
         game_start(g,GEM_CRYSTAL,(uint32_t)seed);
@@ -299,7 +299,7 @@ int runTests(void) {
             CHECK(!plan.count);
             for(int j=0;j<game_frame_count(g);++j) {
                 const Frame* frame=game_frame(g,j);
-                for(int r=0;r<6;++r) for(int c=0;c<6;++c) {
+                for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
                     int prev=r-frame->distance.cell[r][c];
                     int kind=prev<0?0:frame->marked.cell[prev][c]?frame->born.cell[prev][c]:
                              frame->crystalBefore.cell[prev][c];
@@ -315,8 +315,8 @@ int runTests(void) {
 
     game_start(g,GEM_LAB,92);
     CHECK(game_hint(g,&suggestion) && game_play(g,suggestion.a,suggestion.b)==GEM_PLAYED);
-    CHECK(g->state.crystal.cell[5][0]==CR_PRISM && g->state.crystal.cell[4][4]==CR_PRISM);
-    CHECK(game_undo(g) && g->state.crystal.cell[1][1]==CR_ROW);
+    CHECK(g->state.crystal.cell[5][0]==CR_PRISM && g->state.crystal.cell[6][6]==CR_PRISM);
+    CHECK(game_undo(g) && g->state.crystal.cell[1][1]==CR_ROW && g->state.crystal.cell[2][6]==CR_COL);
     PASS("练习局第一步按提示合成彩虹，撤销后四种水晶完整保留");
 
     game_start(g,GEM_FROST,16);
@@ -325,15 +325,17 @@ int runTests(void) {
     g->state.charge=GEM_CHARGE;
     saved=g->state;
     CHECK(game_can_burst(g) && game_burst(g,pos(-1,1))==GEM_INVALID && !game_can_undo(g));
-    CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && g->state.left==16);
+    CHECK(game_burst_preview(g,pos(3,1),&preview)==GEM_BURST_CELLS);
+    CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && g->state.left==10);
     one=game_frame(g,0);
-    CHECK(one && one->count==11 && one->chargeAfter==0 && one->effects==POWER_BURST);
-    CHECK(one->progressBefore==0 && one->progressAfter==4 && one->points==110);
-    CHECK(one->iceBefore.cell[0][1] && !one->iceAfter.cell[0][1]);
+    CHECK(one && one->count==GEM_BURST_CELLS && one->chargeAfter==0 && one->effects==POWER_BURST);
+    CHECK(!memcmp(&preview,&one->marked,sizeof preview));
+    CHECK(one->progressBefore==0 && one->progressAfter==5 && one->points==GEM_BURST_CELLS*10);
+    CHECK(one->iceBefore.cell[3][3] && !one->iceAfter.cell[3][3]);
     after=g->state;
     CHECK(game_undo(g) && same(&saved,&g->state) && !game_frame_count(g));
     CHECK(game_burst(g,pos(3,1))==GEM_PLAYED && same(&after,&g->state));
-    PASS("星爆拒绝能量不足和越界，清 11 格、消耗 1 步、破 4 块冰，可撤销重做");
+    PASS("星爆拒绝能量不足和越界，清整行整列 15 格、消耗 1 步、破 5 块冰，可撤销重做");
 
     game_start(g,GEM_STARS,7);
     g->state.charge=GEM_CHARGE;
@@ -341,8 +343,8 @@ int runTests(void) {
     saved=g->state;
     CHECK(game_burst(g,pos(3,3))==GEM_PLAYED);
     one=game_frame(g,0);
-    CHECK(one && one->count>11 && (one->effects & POWER_BURST));
-    CHECK(one->chargeAfter==one->count-11 && one->chargeAfter<GEM_CHARGE);
+    CHECK(one && one->count>GEM_BURST_CELLS && (one->effects & POWER_BURST));
+    CHECK(one->chargeAfter==one->count-GEM_BURST_CELLS && one->chargeAfter<GEM_CHARGE);
     CHECK(game_undo(g) && same(&saved,&g->state));
     PASS("星爆命中爆破水晶，额外清除格子照常回充，撤销可恢复");
 
@@ -354,9 +356,9 @@ int runTests(void) {
             ++samples;
         }
     }
-    CHECK(samples>=10000);
+    CHECK(samples>=20000);
     for(int k=1;k<=5;++k) CHECK(freq[k]>samples/8);
-    PASS("建盘颜色分布，1.4 万格每种颜色都不低于八分之一");
+    PASS("建盘颜色分布，2.56 万格每种颜色都不低于八分之一");
 
     game_start(g,GEM_DAILY,20261218);
     saved=g->state;
@@ -432,7 +434,7 @@ int runTests(void) {
         game_start(g,(GameMode)mode,1);
         CHECK(game_rating(g)==0);
         g->state.score=g->state.progress=g->state.goal;
-        g->state.left=mode==GEM_FROST?12:9;
+        g->state.left=mode==GEM_SUMMIT?6:5;
         CHECK(game_rating(g)==3);
         --g->state.left;
         CHECK(game_rating(g)==2);
@@ -463,6 +465,47 @@ int runTests(void) {
     ratings[0]=3;
     CHECK(game_stage_open(2,ratings) && !game_stage_open(3,ratings));
     PASS("保留旧星级，跳关旧记录和非法星级不能绕过前置关卡");
+
+    /* 随机建盘保底盘必须满足同一约束：无初始匹配，且一步可合成水晶。 */
+    {
+        State check={0};
+        check.board.cells=lab;
+        plan_round(&check,GEM_CRYSTAL,off,off,0,&plan);
+        CHECK(!plan.count && crystal_hint(&check,GEM_CRYSTAL,NULL,1));
+    }
+    /* 全部 64 个星爆中心的预览必须与实际第一帧完全一致，含四角与中心。 */
+    for(int r=0;r<GEM_N;++r) for(int c=0;c<GEM_N;++c) {
+        game_start(g,GEM_SUMMIT,23);
+        g->state.charge=GEM_CHARGE;
+        GemPos center=pos(r,c);
+        int n=game_burst_preview(g,center,&preview);
+        CHECK(n==GEM_BURST_CELLS);
+        CHECK(game_burst(g,center)==GEM_PLAYED);
+        const Frame* one=game_frame(g,0);
+        CHECK(one && one->count==n && !memcmp(&preview,&one->marked,sizeof preview));
+        for(int k=0;k<GEM_N;++k) CHECK(preview.cell[r][k] && preview.cell[k][c]);
+    }
+    game_start(g,GEM_SUMMIT,23);
+    CHECK(!game_burst_preview(g,pos(3,3),&preview));
+    g->state.charge=GEM_CHARGE;
+    CHECK(!game_burst_preview(g,pos(-1,0),&preview));
+    /* 命中直线与爆破水晶后，预览同步反映连锁扩展，不出现多高亮或少清除。 */
+    game_start(g,GEM_SUMMIT,23);
+    g->state.charge=GEM_CHARGE;
+    g->state.crystal.cell[3][0]=CR_BLAST;
+    g->state.crystal.cell[0][3]=CR_ROW;
+    g->state.crystal.cell[5][3]=CR_PRISM;
+    saved=g->state;
+    int burstCount=game_burst_preview(g,pos(3,3),&preview);
+    CHECK(burstCount>GEM_BURST_CELLS);
+    CHECK(game_burst(g,pos(3,3))==GEM_PLAYED);
+    const Frame* burstFrame=game_frame(g,0);
+    CHECK(burstFrame && burstFrame->count==burstCount && !memcmp(&preview,&burstFrame->marked,sizeof preview));
+    int expectedCharge=burstCount-GEM_BURST_CELLS;
+    if(expectedCharge>GEM_CHARGE) expectedCharge=GEM_CHARGE;
+    CHECK(burstFrame->chargeAfter==expectedCharge);
+    CHECK(game_undo(g) && same(&saved,&g->state));
+    PASS("星爆预览与真实范围 64 落点逐一一致，含四角、中心、水晶连锁与保底盘");
 
     fprintf(log,"%d/%d PASS\n",id-1,id-1);
     result=0;
