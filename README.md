@@ -1,7 +1,7 @@
 # 宝石消消乐 · 畅玩版 8×8（C17 核心与 C++17 界面）
 
 ## 启动与构建
-解压后，在 Windows x64 上双击根目录下的「宝石消消乐.exe」即可游玩，无需安装 Visual Studio，也无需附带 MinGW 运行库 DLL（已静态链接）。晨光、星夜两套背景和图标已打包到 EXE。程序用 GDI+ 绘制棋盘、五种宝石和控件，使用内存 PCM 波形生成提示音。默认关闭音效，不依赖网络或外部资源目录。
+解压后，在 Windows x64 上双击材料包中的「答辩材料\游戏现场演示.exe」即可游玩，无需安装 Visual Studio，也无需附带 MinGW 运行库 DLL（已静态链接）。晨光、星夜两套背景和图标已打包到 EXE。程序用 GDI+ 绘制棋盘、五种宝石和控件，使用内存 PCM 波形生成提示音。默认关闭音效，不依赖网络或外部资源目录。
 
 需要修改代码时，用 Visual Studio 打开本目录的 GemLab.sln，选择 x64 下的 Debug 或 Release，按 Ctrl+F5。需安装“使用 C++ 的桌面开发”和 Windows SDK。本机实测 VS Community 18、工具集 v145。VS 2022 对应 v143 配置未实测。解决方案包含 GemLab（启动项目）和 GemCore（静态库）。请运行 GemLab。两个项目都采用 /utf-8。重新编译时请保留 Assets.rc、GemLab.ico、Dawn.png 和 Valley.png，输出为 bin 下相应配置目录中的 GemLab.exe。
 
@@ -116,12 +116,12 @@ gcc -std=c17 -Wall -Wextra -Werror -pedantic -DGEM_TEST_MAIN core/Game.c core/Cr
 成功时进程退出码为 0，当前目录下的 tests.txt 最后一行应是 33/33 PASS。
 
 ## 复测
-在解压后的根目录打开 PowerShell。下列命令会在当前工作目录覆盖同名日志或截图。
+在解压后的材料包根目录打开 PowerShell。下列命令会调用「答辩材料\游戏现场演示.exe」，并在当前工作目录覆盖同名日志或截图。
 ```powershell
 foreach ($option in '--test','--smoke','--verify','--bench','--capture') {
     # 用 Start-Process -Wait 等待这个窗口程序结束并取真实退出码。
     # -ArgumentList 传单个参数时会带出尾随空格，程序已在入口忽略参数首尾空白。
-    $process = Start-Process -FilePath .\宝石消消乐.exe -ArgumentList $option -Wait -PassThru
+    $process = Start-Process -FilePath .\答辩材料\游戏现场演示.exe -ArgumentList $option -Wait -PassThru
     Write-Output "$option $($process.ExitCode)"
 }
 Get-Content .\tests.txt -Encoding UTF8
